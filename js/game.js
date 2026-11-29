@@ -1,7 +1,7 @@
 // מנוע המשחק: הגשה, חבטה, מעוף הכדור, זיהוי פסילות ותצוגה במציאות רבודה.
 import { Sensors, wrap180 } from './sensors.js';
 import { Camera, Vision } from './vision.js';
-import { Sfx } from './sfx.js';
+import { Sfx, vibrate } from './sfx.js';
 
 const D2R = Math.PI / 180, R2D = 180 / Math.PI;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -40,11 +40,14 @@ function arrival(yaw, pitch) {
   return { ty: clamp(-yaw * 0.9, -40, 40), tp: clamp((pitch - LIFT) * 0.8, -25, 30) };
 }
 
+// hitRadius: גודל אזור הפגיעה (מעלות); window: חלון הזמן לחבטה (חלק מזמן המעוף);
+// slow: מהירות ההילוך האיטי כשהכדור מתקרב (1 = בלי האטה)
 export const LEVELS = {
-  easy:   { hitRadius: 20, window: [0.55, 1.28], speedMul: 0.8 },
-  normal: { hitRadius: 15, window: [0.65, 1.2],  speedMul: 1.0 },
-  hard:   { hitRadius: 11, window: [0.75, 1.12], speedMul: 1.25 },
+  easy:   { hitRadius: 26, window: [0.4, 1.4],  speedMul: 0.75, slow: 0.5 },
+  normal: { hitRadius: 20, window: [0.5, 1.3],  speedMul: 0.9,  slow: 0.65 },
+  hard:   { hitRadius: 13, window: [0.7, 1.15], speedMul: 1.2,  slow: 0.85 },
 };
+const SLOW_FROM = 0.55;   // מאיזה חלק של המעוף מתחיל ההילוך האיטי
 
 // ---- קיר (שחקן יחיד) ----
 const EYE_H = 1.4;        // גובה העיניים מעל הרצפה (לציור הקיר והרשת)
@@ -184,10 +187,10 @@ export class Game {
     }
     if (this.phase !== 'incoming' || !this.ball) return;
     const b = this.ball;
-    const p = (t - b.t0) / b.T;
+    // ההתקדמות ברגע תחילת התנועה (האירוע מגיע כ‑120ms אחריה)
+    const p = b.p - ((performance.now() - t) / b.T) * this.rate(b.p);
     const [w0, w1] = this.level.window;
-    if (p < w0 - 0.12) return;                 // חבטה מוקדמת מאוד – כנראה תנועה מקרית
-    if (p < w0) { this.fault(this.me, 'early'); return; }
+    if (p < w0) return;                         // מוקדם מדי – מתעלמים, ואפשר לחבוט שוב
     if (p > w1) return;                         // מאוחר – יטופל כפסילה בהמשך
     const pos = this.inPos(b, Math.min(p, 1.05));
     const rp = racketPoint(aim);                // ראש המחבט, כולל הטיית הטלפון
@@ -198,10 +201,10 @@ export class Game {
     let dir;
     if (this.solo) {
       // מול קיר: הכיוון נקבע לפי זווית המחבט (לאן הטלפון מכוון), ועוד הסטייה מנקודת הפגיעה
-      dir = { yaw: aim.yaw + dy + timing * 0.5 + rand(-1, 1), pitch: aim.pitch * 0.5 + dp + LIFT };
+      dir = { yaw: aim.yaw * 0.6 + dy * 0.7 + timing * 0.4 + rand(-1, 1), pitch: aim.pitch * 0.4 + dp * 0.6 + LIFT };
     } else {
-      // מול שותף: כיוון ההחזרה תלוי בדיוק הפגיעה ובתזמון
-      dir = { yaw: dy * 1.8 + timing + rand(-2, 2), pitch: dp * 1.4 + LIFT + rand(-2, 2) };
+      // מול שותף: כיוון ההחזרה תלוי בדיוק הפגיעה ובתזמון (בסלחנות, כדי שלא ייצא בקלות מהתחום)
+      dir = { yaw: dy * 1.0 + timing * 0.5 + rand(-1, 1), pitch: dp * 0.8 + LIFT + rand(-1, 1) };
     }
     this.hitBall(dir, power, { x: pos.x, z: pos.z }, aim);
   }
@@ -283,7 +286,7 @@ export class Game {
   }
 
   startIncoming({ ty, tp, sx, sz, T }) {
-    this.ball = { kind: 'in', t0: performance.now(), T: T * 1000, ty, tp, sx, sz };
+    this.ball = { kind: 'in', t0: performance.now(), T: T * 1000, ty, tp, sx, sz, p: 0, locked: false };
     this.phase = 'incoming';
     this.updateHUD();
     this.say('', '');
@@ -338,6 +341,12 @@ export class Game {
     if (winner === this.me) Sfx.win();
     this.onOver({ S: this.S, winner, me: this.me });
   }
+
+  // קצב ההתקדמות של כדור מתקרב: בהילוך איטי כשהוא קרוב, כדי שיהיה זמן לכוון
+  rate(p) { return p < SLOW_FROM ? 1 : this.level.slow; }
+
+  // ההתקדמות של כדור (0 = יצא, 1 = הגיע). לכדור מתקרב היא נצברת בכל פריים, בגלל ההילוך האיטי.
+  progress(b, now) { return b.kind === 'in' ? b.p : (now - b.t0) / b.T; }
 
   // ---------- עיגון לשותף ----------
   // חיישן הכיוון של הטלפון נסחף לאט. כשהשותף נראה במצלמה, מודדים איפה הוא באמת
@@ -506,13 +515,17 @@ export class Game {
     }
     const b = this.ball;
     if (b) {
-      const p = (now - b.t0) / b.T;
+      if (b.kind === 'in') b.p += (dt * 1000 / b.T) * this.rate(b.p);
+      const p = this.progress(b, now);
       if (b.kind === 'in' && this.phase === 'incoming' && p > this.level.window[1] + 0.05) this.fault(this.me, 'late');
       else if (b.kind === 'out' && p >= 1) {
+        // הכדור "מחכה" אצל השותף עד שיחזיר אותו – רואים בדיוק לאן הגיע
+        if (!b.wild && !b.net && !this.solo) this.waiting = { x: b.ex, z: b.ez };
         this.ball = null;
         if (this.phase === 'outgoing') this.phase = 'waitReturn';
       }
     }
+    if (this.phase !== 'waitReturn') this.waiting = null;
     this.draw(now);
   }
 
@@ -532,10 +545,12 @@ export class Game {
 
     let hot = false;
     if (b && b.kind === 'in') {
-      const p = (now - b.t0) / b.T;
+      const p = b.p;
       const pos = this.inPos(b, Math.min(p, 1.05));
       const err = Math.hypot(wrap180(rp.yaw - pos.yaw), rp.pitch - pos.pitch);
       hot = p > this.level.window[0] - 0.1 && err < this.level.hitRadius;
+      if (hot && !b.locked) { b.locked = true; vibrate(30); Sfx.lock(); }   // "נעילה": המחבט על הכדור
+      if (!hot && err > this.level.hitRadius * 1.3) b.locked = false;
     }
     const rs = proj(rp.yaw, rp.pitch);         // הטיה מזיזה את המחבט על המסך לצד ההטיה
     this.drawRacket(rs.x, rs.y, this.level.hitRadius * ppd, hot);
@@ -545,14 +560,41 @@ export class Game {
       this.drawBall(rs.x, rs.y + bob, radius(HIT_PLANE));   // הכדור על המחבט
     }
 
-    if (b && b.kind === 'in') {
-      const p = (now - b.t0) / b.T;
-      if (p > 0.3 && p < 1) {   // סימון נקודת ההגעה הצפויה
-        const end = this.inPos(b, 1), e = proj(end.yaw, end.pitch);
+    // הכדור אצל השותף: לפני ההגשה שלו (ביד שלו), או אחרי החבטה שלי (במקום שבו הגיע)
+    if (!this.solo && (this.phase === 'waitServe' || (this.phase === 'waitReturn' && this.waiting))) {
+      const D = this.span;
+      const at = this.phase === 'waitServe' ? { x: 0, z: HAND_Z } : this.waiting;
+      const a = Game.toAngles(at.x, D - HIT_PLANE, at.z + Math.sin(now / 300) * 0.02);
+      const s = proj(a.yaw, a.pitch), r = radius(a.d);
+      if (s.x > -r && s.x < W + r && s.y > -r && s.y < H + r) {
+        const pulse = (now % 1200) / 1200;
         ctx.save();
-        ctx.globalAlpha = 0.25 + 0.4 * p;
-        ctx.strokeStyle = '#ffd23f'; ctx.setLineDash([6, 6]); ctx.lineWidth = 2;
-        ctx.beginPath(); ctx.arc(e.x, e.y, radius(HIT_PLANE), 0, Math.PI * 2); ctx.stroke();
+        ctx.strokeStyle = `rgba(255,210,63,${1 - pulse})`; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.arc(s.x, s.y, r + 6 + pulse * 30, 0, Math.PI * 2); ctx.stroke();
+        ctx.restore();
+        this.drawBall(s.x, s.y, r);
+        if (this.phase === 'waitServe') {
+          ctx.save();
+          ctx.font = 'bold 15px system-ui, sans-serif'; ctx.textAlign = 'center';
+          ctx.fillStyle = '#fff'; ctx.shadowColor = '#000'; ctx.shadowBlur = 4;
+          ctx.fillText('מגיש', s.x, s.y - r - 14);
+          ctx.restore();
+        }
+      } else this.drawArrow(s.x, s.y);
+    }
+
+    if (b && b.kind === 'in') {
+      const p = b.p;
+      if (p > 0.15 && p < 1) {   // סימון נקודת ההגעה הצפויה, וקו מנחה מהמחבט אליה
+        const end = this.inPos(b, Math.min(1, this.level.window[0] + 0.35)), e = proj(end.yaw, end.pitch);
+        ctx.save();
+        ctx.globalAlpha = 0.35 + 0.5 * p;
+        ctx.strokeStyle = '#ffd23f'; ctx.setLineDash([6, 6]); ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.arc(e.x, e.y, Math.max(16, radius(end.d) * 1.6), 0, Math.PI * 2); ctx.stroke();
+        if (!hot) {
+          ctx.globalAlpha = 0.5; ctx.lineWidth = 2;
+          ctx.beginPath(); ctx.moveTo(rs.x, rs.y); ctx.lineTo(e.x, e.y); ctx.stroke();
+        }
         ctx.restore();
       }
       const pos = this.inPos(b, p), s = proj(pos.yaw, pos.pitch), r = radius(pos.d);
