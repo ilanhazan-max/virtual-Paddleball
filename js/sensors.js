@@ -1,16 +1,17 @@
-// חיישני תנועה: כיוון המצלמה האחורית (יאו/פיץ') וזיהוי תנועת חבטה.
+// חיישני תנועה: כיוון המצלמה האחורית (יאו/פיץ'), הטיית הטלפון (roll) וזיהוי תנועת חבטה.
 const D2R = Math.PI / 180, R2D = 180 / Math.PI;
 export const wrap180 = (a) => ((a % 360) + 540) % 360 - 180;
 
 export const Sensors = {
   heading: 0, elev: 0,          // כיוון המצלמה האחורית בעולם (מעלות)
+  roll: 0,                      // הטיית הטלפון סביב ציר המצלמה: חיובי = החלק העליון נוטה ימינה
   refHeading: 0, refElev: 0,    // כיוון הייחוס – לעבר השחקן השני (נקבע בכיול)
   hasOrientation: false,
   hasMotion: false,
   swingThreshold: 14,           // סף עוצמה לזיהוי חבטה
   onSwing: null,
-  history: [],                  // [{t, yaw, pitch}] – לשליפת הכיוון רגע לפני החבטה
-  mouse: { yaw: 0, pitch: 0 },  // מצב מחשב שולחני (ללא חיישנים)
+  history: [],                  // [{t, yaw, pitch, roll}] – לשליפת הכיוון רגע לפני החבטה
+  mouse: { yaw: 0, pitch: 0, roll: 0 },  // מצב מחשב שולחני (ללא חיישנים)
   refMouse: { yaw: 0, pitch: 0 },
   _swing: null,
   _lastSwing: 0,
@@ -34,7 +35,7 @@ export const Sensors = {
     this._started = true;
     window.addEventListener('deviceorientation', (e) => this._onOrientation(e));
     window.addEventListener('devicemotion', (e) => this._onMotion(e));
-    // גיבוי למחשב: העכבר מזיז את "המבט", רווח/קליק = חבטה
+    // גיבוי למחשב: העכבר מזיז את "המבט", רווח/קליק = חבטה, Q/E = הטיה שמאלה/ימינה
     window.addEventListener('pointermove', (e) => {
       if (this.hasOrientation) return;
       const W = innerWidth, H = innerHeight;
@@ -43,6 +44,11 @@ export const Sensors = {
     });
     window.addEventListener('keydown', (e) => {
       if (e.code === 'Space') { e.preventDefault(); this.fakeSwing(); }
+      if (e.code === 'KeyQ') this.mouse.roll = -35;
+      if (e.code === 'KeyE') this.mouse.roll = 35;
+    });
+    window.addEventListener('keyup', (e) => {
+      if (e.code === 'KeyQ' || e.code === 'KeyE') this.mouse.roll = 0;
     });
   },
 
@@ -60,12 +66,21 @@ export const Sensors = {
     const z = -cb * cg;                  // מעלה
     const heading = Math.atan2(x, y) * R2D;
     const elev = Math.asin(Math.max(-1, Math.min(1, z))) * R2D;
+    // הטיה: הזווית בין ה"למעלה" של הטלפון (‎+Y של המכשיר) לבין ה"למעלה" האופקי של המצלמה
+    const ux = -sa * cb, uy = ca * cb, uz = sb;          // ‎+Y של המכשיר בעולם
+    const h = Math.hypot(x, y);
+    if (h > 0.15) {                                      // לא מוגדר כשהמצלמה מכוונת ישר למעלה/למטה
+      const rx = y / h, ry = -x / h;                     // ימין אופקי של המצלמה
+      const lx = ry * z, ly = -rx * z, lz = rx * y - ry * x;  // למעלה של המצלמה, ללא הטיה (ימין × קדימה)
+      const roll = Math.atan2(ux * rx + uy * ry, ux * lx + uy * ly + uz * lz) * R2D;
+      this.roll = wrap180(this.roll + wrap180(roll - this.roll) * 0.6);
+    }
     // החלקה עדינה (עם טיפול בגלישה של 360°)
     this.heading = wrap180(this.heading + wrap180(heading - this.heading) * 0.6);
     this.elev = this.elev + (elev - this.elev) * 0.6;
     const now = performance.now();
     const aim = this.aim();
-    this.history.push({ t: now, yaw: aim.yaw, pitch: aim.pitch });
+    this.history.push({ t: now, yaw: aim.yaw, pitch: aim.pitch, roll: aim.roll });
     while (this.history.length && now - this.history[0].t > 1000) this.history.shift();
   },
 
@@ -108,15 +123,17 @@ export const Sensors = {
     this.history = [];
   },
 
-  // כיוון נוכחי ביחס לשחקן השני: yaw חיובי = ימינה, pitch חיובי = למעלה
+  // כיוון נוכחי ביחס לשחקן השני: yaw חיובי = ימינה, pitch חיובי = למעלה, roll חיובי = הטיה ימינה
   aim() {
-    if (!this.hasOrientation) return { yaw: this.mouse.yaw - this.refMouse.yaw, pitch: this.mouse.pitch - this.refMouse.pitch };
-    return { yaw: wrap180(this.heading - this.refHeading), pitch: this.elev - this.refElev };
+    if (!this.hasOrientation) {
+      return { yaw: this.mouse.yaw - this.refMouse.yaw, pitch: this.mouse.pitch - this.refMouse.pitch, roll: this.mouse.roll };
+    }
+    return { yaw: wrap180(this.heading - this.refHeading), pitch: this.elev - this.refElev, roll: this.roll };
   },
 
   aimAt(t) {
     for (let i = this.history.length - 1; i >= 0; i--) {
-      if (this.history[i].t <= t) return { yaw: this.history[i].yaw, pitch: this.history[i].pitch };
+      if (this.history[i].t <= t) { const { yaw, pitch, roll } = this.history[i]; return { yaw, pitch, roll }; }
     }
     return this.aim();
   },
