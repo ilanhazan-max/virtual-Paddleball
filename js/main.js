@@ -160,6 +160,13 @@ $('btn-join-manual').onclick = () => {
 
 document.querySelectorAll('.back').forEach((b) => (b.onclick = goHome));
 $('btn-quit').onclick = goHome;
+// איפוס כיוון ידני: מכוונים אל השותף (או הקיר) ולוחצים
+$('btn-recenter').onclick = (e) => {
+  e.stopPropagation();
+  Sensors.calibrate();
+  toast(app.mode === 'solo' ? 'הכיוון אופס – הקיר מולך' : 'הכיוון אופס – השותף מולך');
+};
+$('btn-recenter').onpointerdown = (e) => e.stopPropagation();   // שלא ייחשב כחבטה במחשב
 $('btn-home').onclick = goHome;
 
 ['bounds', 'sens'].forEach((k) => {
@@ -254,6 +261,19 @@ function goCalibrate() {
   $('btn-ready').textContent = solo ? 'התחל משחק' : 'אני מוכן – כיילתי';
   $('calib-dist').textContent = solo ? $('calib-slider').value + " מ'" : '—';
   if (!solo && Camera.stream) runDetection();
+  showSensorReadout();
+}
+
+// קריאת החיישנים בזמן אמת – כדי לוודא שהכיוון נמדד נכון במכשיר
+function showSensorReadout() {
+  const tick = () => {
+    if (!$('scr-calib').classList.contains('active')) return;
+    const a = Sensors.aim();
+    $('calib-sensor').textContent =
+      `כיוון ${a.yaw.toFixed(0)}° (ימינה = עולה) · הטיה ${(a.roll || 0).toFixed(0)}° · מקור: ${Sensors.source()}`;
+    setTimeout(tick, 200);
+  };
+  tick();
 }
 
 $('calib-slider').oninput = () => {
