@@ -9,6 +9,11 @@ export const Sensors = {
   refHeading: 0, refElev: 0,    // כיוון הייחוס – לעבר השחקן השני (נקבע בכיול)
   hasOrientation: false,
   hasMotion: false,
+  // מקור הכיוון: ג'ירו בלבד נסחף לאט עם הזמן. לכן מעדיפים כיוון מוחלט (מצפן):
+  absolute: false,              // אנדרואיד: deviceorientationabsolute – יחסית לצפון, בלי סחיפה
+  compass: false,               // אייפון: webkitCompassHeading מתקן את הסחיפה בהדרגה
+  compassOffset: 0,
+  _absAt: 0,
   swingThreshold: 14,           // סף עוצמה לזיהוי חבטה
   onSwing: null,
   history: [],                  // [{t, yaw, pitch, roll}] – לשליפת הכיוון רגע לפני החבטה
@@ -34,7 +39,8 @@ export const Sensors = {
   start() {
     if (this._started) return;
     this._started = true;
-    window.addEventListener('deviceorientation', (e) => this._onOrientation(e));
+    window.addEventListener('deviceorientationabsolute', (e) => this._onOrientation(e, true));
+    window.addEventListener('deviceorientation', (e) => this._onOrientation(e, !!e.absolute));
     window.addEventListener('devicemotion', (e) => this._onMotion(e));
     // גיבוי למחשב: העכבר מזיז את "המבט", רווח/קליק = חבטה, Q/E = הטיה שמאלה/ימינה
     window.addEventListener('pointermove', (e) => {
@@ -58,8 +64,11 @@ export const Sensors = {
 
   // וקטור הכיוון של המצלמה האחורית (‎-Z של המכשיר) במערכת העולם,
   // לפי סדר הסיבובים של W3C: ‏Rz(alpha)·Rx(beta)·Ry(gamma). עמיד גם כשהטלפון זקוף.
-  _onOrientation(e) {
+  _onOrientation(e, isAbsolute = false) {
     if (e.alpha == null || e.beta == null) return;
+    const now = performance.now();
+    if (isAbsolute) { this._absAt = now; this.absolute = true; }
+    else if (this._absAt && now - this._absAt < 1000) return;   // יש מקור מוחלט – מתעלמים מהיחסי
     this.hasOrientation = true;
     this.beta = e.beta; this.gamma = e.gamma || 0;
     const a = e.alpha * D2R, b = e.beta * D2R, g = (e.gamma || 0) * D2R;
@@ -67,8 +76,16 @@ export const Sensors = {
     const x = -ca * sg - sa * sb * cg;   // מזרח
     const y = -sa * sg + ca * sb * cg;   // צפון
     const z = -cb * cg;                  // מעלה
-    const heading = Math.atan2(x, y) * R2D;
+    let heading = Math.atan2(x, y) * R2D;   // 0 = צפון, עם כיוון השעון
     const elev = Math.asin(Math.max(-1, Math.min(1, z))) * R2D;
+    // אייפון: תיקון הסחיפה לפי המצפן (רק כשהטלפון כמעט זקוף והמצפן מדויק מספיק)
+    if (!isAbsolute && e.webkitCompassHeading != null && Math.abs(elev) < 50 &&
+        e.webkitCompassAccuracy != null && e.webkitCompassAccuracy >= 0 && e.webkitCompassAccuracy < 45) {
+      const err = wrap180(e.webkitCompassHeading - heading - this.compassOffset);
+      this.compassOffset = wrap180(this.compassOffset + (this.compass ? err * 0.03 : err));
+      this.compass = true;
+    }
+    if (!isAbsolute) heading = wrap180(heading + this.compassOffset);
     // הטיה: הזווית בין ה"למעלה" של הטלפון (‎+Y של המכשיר) לבין ה"למעלה" האופקי של המצלמה
     const ux = -sa * cb, uy = ca * cb, uz = sb;          // ‎+Y של המכשיר בעולם
     const h = Math.hypot(x, y);
@@ -81,7 +98,6 @@ export const Sensors = {
     // החלקה עדינה (עם טיפול בגלישה של 360°)
     this.heading = wrap180(this.heading + wrap180(heading - this.heading) * 0.6);
     this.elev = this.elev + (elev - this.elev) * 0.6;
-    const now = performance.now();
     const aim = this.aim();
     this.history.push({ t: now, yaw: aim.yaw, pitch: aim.pitch, roll: aim.roll });
     while (this.history.length && now - this.history[0].t > 1000) this.history.shift();
@@ -117,6 +133,16 @@ export const Sensors = {
     this._lastSwing = performance.now();
     const aim = this.aimAt(t0 - 100); // הכיוון רגע לפני תחילת התנועה
     if (this.onSwing) this.onSwing({ power, aim, t: t0 });
+  },
+
+  // תיקון קטן של כיוון הייחוס (למשל כשזיהוי התמונה מראה שהשותף לא באמצע)
+  nudge(deg) { this.refHeading = wrap180(this.refHeading + deg); },
+
+  source() {
+    if (this.absolute) return 'מצפן';
+    if (this.compass) return 'ג׳ירו + מצפן';
+    if (this.hasOrientation) return 'ג׳ירו (עלול להיסחף)';
+    return 'עכבר';
   },
 
   calibrate() {
