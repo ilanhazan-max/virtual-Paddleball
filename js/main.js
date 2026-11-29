@@ -248,9 +248,9 @@ function goCalibrate() {
   $('btn-ready').disabled = false;
   $('calib-partner').textContent = solo ? '' : (app.partnerReady ? 'השותף מוכן ✔' : 'ממתין שהשותף יהיה מוכן…');
   $('calib-title').innerHTML = solo
-    ? '<b>עמוד במקום פתוח וכוון את הטלפון קדימה – לשם יוחזר הכדור</b>'
+    ? '<b>עמוד במקום פתוח וכוון את הטלפון קדימה – שם יעמוד קיר וירטואלי</b>'
     : '<b>עמדו במרחק של 2–3 מטרים וכוונו את המצלמה אחד לשני</b>';
-  $('calib-hint').textContent = solo ? 'בחר את המרחק מהיריב הווירטואלי' : 'מרכזו את השותף בכוונת';
+  $('calib-hint').textContent = solo ? 'בחר את המרחק מהקיר' : 'מרכזו את השותף בכוונת';
   $('btn-ready').textContent = solo ? 'התחל משחק' : 'אני מוכן – כיילתי';
   $('calib-dist').textContent = solo ? $('calib-slider').value + " מ'" : '—';
   if (!solo && Camera.stream) runDetection();
@@ -325,7 +325,7 @@ $('btn-ready').onclick = () => {
   if (app.myDist == null) app.myDist = parseFloat($('calib-slider').value);
   app.ready = true;
   if (app.mode === 'solo') {
-    startGame(Game.newState(app.settings, Math.random() < 0.5 ? 'A' : 'B'), app.myDist, app.settings);
+    startGame(Game.newState(app.settings, 'A'), app.myDist, app.settings);   // מול קיר – תמיד אתה מגיש
     return;
   }
   $('btn-ready').disabled = true;
@@ -365,20 +365,28 @@ function startGame(S, dist, settings) {
   app.game.begin(S);
 }
 
-function showOver({ S, winner, me }, dist) {
-  const won = winner === me;
-  const solo = app.mode === 'solo';
-  $('over-icon').textContent = won ? '🏆' : '🏓';
-  $('over-title').textContent = won ? 'ניצחת!' : (solo ? 'המחשב ניצח' : 'השותף ניצח');
-  $('over-stats').innerHTML =
-    `הרצף הארוך ביותר: <b>${S.best}</b> חבטות<br>` +
-    `החבטות שלך: <b>${S.hits[me]}</b> · מרחק: <b>${dist.toFixed(1)} מ'</b>`;
+function showOver({ S, winner, me, solo }, dist) {
+  if (solo) {
+    $('over-icon').textContent = '🧱';
+    $('over-title').textContent = 'נגמרו הכדורים!';
+    $('over-stats').innerHTML =
+      `הרצף הארוך ביותר מול הקיר: <b>${S.best}</b> חבטות<br>` +
+      `סך החבטות: <b>${S.hits[me]}</b> · מרחק מהקיר: <b>${dist.toFixed(1)} מ'</b>` +
+      (S.dribbleBest ? `<br>שיא כדרור: <b>${S.dribbleBest}</b>` : '');
+  } else {
+    const won = winner === me;
+    $('over-icon').textContent = won ? '🏆' : '🏓';
+    $('over-title').textContent = won ? 'ניצחת!' : 'השותף ניצח';
+    $('over-stats').innerHTML =
+      `הרצף הארוך ביותר: <b>${S.best}</b> חבטות<br>` +
+      `החבטות שלך: <b>${S.hits[me]}</b> · מרחק: <b>${dist.toFixed(1)} מ'</b>`;
+  }
   const canRestart = app.mode !== 'guest';
   $('btn-rematch').hidden = !canRestart;
   $('over-wait').hidden = canRestart;
   show('scr-over');
   $('btn-rematch').onclick = () => {
-    const S2 = Game.newState(app.settings, Math.random() < 0.5 ? 'A' : 'B');
+    const S2 = Game.newState(app.settings, app.mode === 'solo' ? 'A' : (Math.random() < 0.5 ? 'A' : 'B'));
     if (app.net) app.net.send({ t: 'rematch', S: S2, dist, settings: app.settings });
     startGame(S2, dist, app.settings);
   };
