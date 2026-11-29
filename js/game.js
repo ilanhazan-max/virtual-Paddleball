@@ -41,9 +41,26 @@ function arrival(yaw, pitch) {
 }
 
 export const LEVELS = {
-  easy:   { hitRadius: 20, window: [0.55, 1.28], speedMul: 0.8, botMiss: 0.04 },
-  normal: { hitRadius: 15, window: [0.65, 1.2],  speedMul: 1.0, botMiss: 0.08 },
-  hard:   { hitRadius: 11, window: [0.75, 1.12], speedMul: 1.25, botMiss: 0.14 },
+  easy:   { hitRadius: 20, window: [0.55, 1.28], speedMul: 0.8 },
+  normal: { hitRadius: 15, window: [0.65, 1.2],  speedMul: 1.0 },
+  hard:   { hitRadius: 11, window: [0.75, 1.12], speedMul: 1.25 },
+};
+
+// ---- קיר (שחקן יחיד) ----
+const EYE_H = 1.4;        // גובה העיניים מעל הרצפה (לציור הקיר)
+const WALL_REACH = 1.2;   // הכדור שחוזר מהקיר נמדד כאילו נתפס במרחק זה (כולל צעד לצד)
+const WALL_SLOW = 1.15;   // הכדור מאבד מעט מהירות בפגיעה בקיר
+
+// ---- כדרור על הרצפה ----
+const DRIB = {
+  H: 0.85,        // גובה המחבט (הטלפון) מעל הרצפה
+  G: 6,           // "כבידה" מואטת, כדי שיהיה זמן להגיב
+  E: 0.8,         // כמה מהמהירות נשמרת בקפיצה מהרצפה
+  ZONE: 0.35,     // הכדור בטווח חבטה כשהוא עד 35 ס"מ מתחת למחבט
+  MIN_V: 1.3,     // מתחת למהירות זו אחרי קפיצה – הכדור "מת"
+  LOST: 0.5,      // אם הכדור התרחק יותר מזה הצידה – ברח
+  DOWN: -55,      // מצלמה מכוונת לרצפה (מעלות) – נכנסים למצב כדרור
+  UP: -35,        // הרמת הטלפון מעל זה – יוצאים ממצב כדרור
 };
 
 const REASONS = {
@@ -51,6 +68,7 @@ const REASONS = {
   late: 'הכדור עבר אותך',
   early: 'חבטת מוקדם מדי',
   out: 'החבטה יצאה מחוץ לתחום',
+  wall: 'הכדור פספס את הקיר',
 };
 
 export class Game {
@@ -76,6 +94,10 @@ export class Game {
     this.S = null;
     this.timers = [];
     this.alive = true;
+    this.drib = null;           // מצב כדרור
+    this.dribBest = 0;
+    this._downSince = 0;
+    this._lastT = performance.now();
 
     Sensors.onSwing = (s) => this.onSwing(s);
     this._rs = () => this.resize();
@@ -87,7 +109,9 @@ export class Game {
     requestAnimationFrame(this._loop);
 
     hud.meName.textContent = 'אתה';
-    hud.oppName.textContent = solo ? 'מחשב' : 'שותף';
+    hud.oppName.textContent = solo ? 'קיר' : 'שותף';
+    const oppSub = hud.oppName.parentElement.querySelector('small');
+    if (oppSub) oppSub.textContent = solo ? '' : 'כדורים';
   }
 
   destroy() {
@@ -120,8 +144,8 @@ export class Game {
   begin(S) {
     this.S = S;
     this.updateHUD();
-    const starter = S.server === this.me ? 'אתה מתחיל!' : (this.solo ? 'המחשב מתחיל' : 'השותף מתחיל');
-    this.say(starter, `לכל שחקן ${S.balls.A} כדורים`);
+    if (this.solo) this.say('משחק מול קיר', `יש לך ${S.balls[this.me]} כדורים`);
+    else this.say(S.server === this.me ? 'אתה מתחיל!' : 'השותף מתחיל', `לכל שחקן ${S.balls.A} כדורים`);
     this.later(() => this.enterServe(), 1800);
   }
 
@@ -130,16 +154,17 @@ export class Game {
     if (this.S.server === this.me) {
       this.phase = 'serve';
       Sfx.serve();
-      this.say('תורך להגיש', 'כוון לשותף ובצע תנועת חבטה');
+      if (this.solo) this.say('תורך להגיש', 'כוון לקיר וחבוט · כוון את המצלמה לרצפה כדי לכדרר');
+      else this.say('תורך להגיש', 'כוון לשותף ובצע תנועת חבטה');
     } else {
       this.phase = 'waitServe';
-      this.say(this.solo ? 'המחשב מגיש…' : 'השותף מגיש…', 'התכונן לקבל את הכדור');
-      if (this.solo) this.later(() => this.botHit(true), 1500);
+      this.say('השותף מגיש…', 'התכונן לקבל את הכדור');
     }
   }
 
   onSwing({ power, aim, t }) {
     if (!this.alive) return;
+    if (this.phase === 'dribble') { this.dribbleSwing(power); return; }
     if (this.phase === 'serve') {
       // בהגשה הכדור יוצא מקו האמצע שמולך (לכיוון השותף) ונוטה לצד שאליו כיוונת,
       // כך שהתנועה שהחובט רואה תואמת את הצד שבו הכדור יגיע לשותף.
@@ -159,10 +184,16 @@ export class Game {
     const dy = wrap180(rp.yaw - pos.yaw), dp = rp.pitch - pos.pitch;
     const err = Math.hypot(dy, dp);
     if (err > this.level.hitRadius) { this.fault(this.me, 'miss'); return; }
-    // כיוון ההחזרה תלוי בדיוק הפגיעה ובתזמון
     const timing = (p - 0.95) * 30;
-    this.hitBall({ yaw: dy * 1.8 + timing + rand(-2, 2), pitch: dp * 1.4 + LIFT + rand(-2, 2) }, power,
-      { x: pos.x, z: pos.z }, aim);
+    let dir;
+    if (this.solo) {
+      // מול קיר: הכיוון נקבע לפי זווית המחבט (לאן הטלפון מכוון), ועוד הסטייה מנקודת הפגיעה
+      dir = { yaw: aim.yaw + dy + timing * 0.5 + rand(-1, 1), pitch: aim.pitch * 0.5 + dp + LIFT };
+    } else {
+      // מול שותף: כיוון ההחזרה תלוי בדיוק הפגיעה ובתזמון
+      dir = { yaw: dy * 1.8 + timing + rand(-2, 2), pitch: dp * 1.4 + LIFT + rand(-2, 2) };
+    }
+    this.hitBall(dir, power, { x: pos.x, z: pos.z }, aim);
   }
 
   // strike: נקודת הפגיעה במטרים (במערכת שלי); aim0: כיוון הטלפון ברגע החבטה
@@ -172,34 +203,65 @@ export class Game {
     const base = { kind: 'out', t0: performance.now(), sx: strike.x, sz: strike.z, aim0: { ...aim0 } };
     if (Math.abs(dir.yaw) > bounds || dir.pitch < PITCH_MIN || dir.pitch > PITCH_MAX) {
       this.ball = { ...base, T: 900, yaw: clamp(dir.yaw, -70, 70), pitch: dir.pitch, wild: true };
-      this.fault(this.me, 'out');
+      this.fault(this.me, this.solo ? 'wall' : 'out');
       return;
     }
     const speed = clamp(5 + (power - this.settings.sens) * 0.45, 5, 18) * this.level.speedMul;
-    const T = clamp(0.5 + (this.dist / speed) * 1.6, 0.9, 2.8);
     this.S.rally += 1;
     this.S.hits[this.me] += 1;
+    this.phase = 'outgoing';
+    this.updateHUD();
+    this.say('', '');
+
+    if (this.solo) {
+      // אל הקיר: הכדור ממשיך בקו ישר בכיוון החבטה עד הקיר
+      const leg = this.dist - HIT_PLANE;
+      const T = clamp(0.35 + (leg / speed) * 1.6, 0.6, 1.8);
+      const ex = strike.x + leg * Math.tan(dir.yaw * D2R);
+      const ez = clamp(strike.z + leg * Math.tan((dir.pitch - LIFT) * D2R), -EYE_H + 0.2, 1.5);
+      this.ball = { ...base, T: T * 1000, yaw: dir.yaw, pitch: dir.pitch, speed, ex, ez };
+      this.later(() => this.wallBounce(this.ball && this.ball.kind === 'out' ? this.ball : { ...base, yaw: dir.yaw, pitch: dir.pitch, ex, ez, T: T * 1000 }), T * 1000);
+      return;
+    }
+
+    const T = clamp(0.5 + (this.dist / speed) * 1.6, 0.9, 2.8);
     const { ty, tp } = arrival(dir.yaw, dir.pitch);
     this.ball = {
       ...base, T: T * 1000, yaw: dir.yaw, pitch: dir.pitch, speed,
       ex: -HIT_PLANE * Math.tan(ty * D2R),   // היעד במערכת שלי (תמונת מראה של מה שהשותף יראה)
       ez: HIT_PLANE * Math.tan(tp * D2R),
     };
-    this.phase = 'outgoing';
-    this.updateHUD();
-    this.say('', '');
     this.send({ t: 'ball', yaw: dir.yaw, pitch: dir.pitch, sx: strike.x, sz: strike.z, T, speed, rally: this.S.rally });
-    if (this.solo) this.later(() => this.botReceive(speed), T * 1000);
+  }
+
+  // פגיעה בקיר: זווית הפגיעה = זווית ההחזרה. הכדור ממשיך באותה נטייה הצידה,
+  // ולכן חוזר אליך מוסט פי שניים לאותו צד שאליו חבטת.
+  wallBounce(shot) {
+    if (this.phase !== 'outgoing' && this.phase !== 'waitReturn') return;
+    Sfx.wall();
+    const leg = this.dist - HIT_PLANE;
+    const xBack = shot.ex + leg * Math.tan(shot.yaw * D2R);
+    this.wallFlash = { x: shot.ex, z: shot.ez, t: performance.now() };
+    this.startIncoming({
+      ty: clamp(Math.atan2(xBack, WALL_REACH) * R2D, -40, 40),
+      tp: clamp((shot.pitch - LIFT) * 0.6, -25, 30),
+      sx: shot.ex, sz: shot.ez,
+      T: (shot.T / 1000) * WALL_SLOW,
+    });
   }
 
   receiveBall(m) {
     this.S.rally = m.rally;
-    this.ball = {
-      kind: 'in', t0: performance.now(), T: m.T * 1000,   // T נשלח בשניות; בכדור נשמר במילישניות
+    this.startIncoming({
       ...arrival(m.yaw, m.pitch),
       sx: -(m.sx || 0),                                    // נקודת הפגיעה אצלו, בתמונת מראה
       sz: m.sz || 0,
-    };
+      T: m.T,                                              // בשניות
+    });
+  }
+
+  startIncoming({ ty, tp, sx, sz, T }) {
+    this.ball = { kind: 'in', t0: performance.now(), T: T * 1000, ty, tp, sx, sz };
     this.phase = 'incoming';
     this.updateHUD();
     this.say('', '');
@@ -229,7 +291,7 @@ export class Game {
     if (this.ball && !this.ball.wild) this.ball = null;
     Sfx.fault();
     const mine = who === this.me;
-    const name = this.solo ? 'המחשב' : 'השותף';
+    const name = 'השותף';
     const why = mine ? REASONS[reason] : (reason === 'out' ? 'החבטה שלו יצאה מהתחום' : 'הוא לא פגע בכדור');
     this.say(mine ? 'פסילה!' : `${name} נפסל!`, why || '', true);
     this.updateHUD();
@@ -244,39 +306,96 @@ export class Game {
   finish() {
     this.phase = 'over';
     this.ball = null;
+    if (this.solo) {
+      this.onOver({ S: { ...this.S, dribbleBest: this.dribBest }, winner: null, me: this.me, solo: true });
+      return;
+    }
     const winner = this.S.balls.A <= 0 ? 'B' : 'A';
     if (winner === this.me) Sfx.win();
     this.onOver({ S: this.S, winner, me: this.me });
   }
 
-  // ---------- יריב ממוחשב (מצב שחקן יחיד) ----------
-  botReceive(speed) {
-    if (this.phase !== 'outgoing' && this.phase !== 'waitReturn') return;
-    const miss = this.level.botMiss + (speed > 14 ? 0.2 : 0) + this.S.rally * 0.008;
-    if (Math.random() < miss) { this.fault('B', 'miss'); return; }
-    this.later(() => this.botHit(false), 150);
+  // ---------- כדרור על הרצפה (שחקן יחיד) ----------
+  // מכוונים את המצלמה לרצפה, והטלפון הופך למחבט שמעל הכדור.
+  // מיקום הכדור על הרצפה נמדד בצירי הטלפון: bx ימינה, by לכיוון החלק העליון של הטלפון.
+  enterDribble() {
+    this.phase = 'dribble';
+    this.ball = null;
+    this.drib = { z: DRIB.H - 0.12, vz: -2.6, bx: 0, by: 0, vx: 0, vy: 0, count: 0 };
+    Sfx.serve();
+    this.say('כדרור 🏀', 'חבוט כלפי מטה כשהכדור עולה אליך · הרם את הטלפון כדי לחזור');
+    this.updateHUD();
   }
 
-  botHit(isServe) {
-    if (!isServe && this.phase !== 'outgoing' && this.phase !== 'waitReturn') return;
-    const spread = this.settings.bounds * 0.75;
-    const pace = this.level.speedMul * (1 + Math.min(this.S.rally, 20) * 0.02);
-    this.S.rally += 1;
-    this.S.hits.B += 1;
-    this.receiveBall({
-      yaw: rand(-spread, spread),
-      pitch: LIFT + rand(-8, 14),
-      sx: rand(-0.15, 0.15),
-      sz: 0,
-      T: clamp(rand(1.5, 2.3) / pace, 0.9, 2.6),
-      rally: this.S.rally,
-    });
+  dribbleCatchR() { return 0.14 * (this.level.hitRadius / 15); }
+
+  dribbleSwing(power) {
+    const d = this.drib; if (!d) return;
+    const gap = DRIB.H - d.z;
+    if (gap > DRIB.ZONE) return;                         // הכדור רחוק מהמחבט – תנועה מקרית
+    if (Math.hypot(d.bx, d.by) > this.dribbleCatchR()) {
+      this.say('', 'פספסת – הכדור לא מתחת למחבט');
+      return;
+    }
+    // הכדור נדחף לרצפה; זווית הטלפון (הכיוון של גב הטלפון) קובעת לאן הוא יסטה
+    const t = Sensors.floorTilt();
+    const speed = 2.4 + clamp(power - this.settings.sens, 0, 25) * 0.07;
+    const nx = -Math.sin(t.gamma * D2R), ny = Math.sin(t.beta * D2R);
+    d.vz = -speed;
+    d.vx = nx * speed * 0.6 + d.bx * 1.5;              // פגיעה לא במרכז מסיטה את הכדור החוצה
+    d.vy = ny * speed * 0.6 + d.by * 1.5;
+    d.count += 1;
+    this.dribBest = Math.max(this.dribBest, d.count);
+    Sfx.hit();
+    this.say(String(d.count), '');
+    this.updateHUD();
+  }
+
+  stepDribble(dt) {
+    const d = this.drib; if (!d) return;
+    d.vz -= DRIB.G * dt;
+    d.z += d.vz * dt;
+    d.bx += d.vx * dt;
+    d.by += d.vy * dt;
+    const r = 0.03;
+    if (d.z <= r && d.vz < 0) {                          // קפיצה מהרצפה
+      d.z = r;
+      d.vz = -d.vz * DRIB.E;
+      d.vx *= 0.85; d.vy *= 0.85;
+      Sfx.floor();
+      if (d.vz < DRIB.MIN_V) { this.dribbleEnd('הכדור נעצר'); return; }
+    }
+    if (d.z >= DRIB.H - 0.03 && d.vz > 0) {              // נגע במחבט בלי חבטה – נופל חלש
+      d.z = DRIB.H - 0.03;
+      d.vz = -d.vz * 0.5;
+    }
+    if (Math.hypot(d.bx, d.by) > DRIB.LOST) this.dribbleEnd('הכדור ברח הצידה');
+  }
+
+  dribbleEnd(why) {
+    const n = this.drib ? this.drib.count : 0;
+    this.drib = null;
+    this.phase = 'dribbleWait';
+    Sfx.fault();
+    this.say(why, `${n} כדרורים · שיא ${this.dribBest}`, true);
+    this.later(() => {
+      if (this.phase !== 'dribbleWait') return;
+      if (Sensors.floorTilt().elev < DRIB.UP) this.enterDribble();
+      else this.enterServe();
+    }, 1800);
+  }
+
+  exitDribble() {
+    this.drib = null;
+    this.enterServe();
+    this.updateHUD();
   }
 
   // ---------- גיאומטריה ----------
   // מסלול אחד משותף: מנקודת הפגיעה אצל החובט אל נקודת ההגעה אצל המקבל.
   // כל שחקן מצייר אותו במערכת הצירים שלו (x ימינה, y קדימה, z למעלה).
-  get span() { return Math.max(this.dist, MIN_DIST); }
+  // מול קיר: המסלול הוא מנקודת החבטה עד הקיר וחזרה, ולכן "המרחק" הוא הקיר ועוד נקודת החבטה
+  get span() { return this.solo ? Math.max(this.dist, 1) + HIT_PLANE : Math.max(this.dist, MIN_DIST); }
 
   static toAngles(x, y, z) {
     return { x, y, z, yaw: Math.atan2(x, y) * R2D, pitch: Math.atan2(z, y) * R2D, d: Math.hypot(x, y, z) };
@@ -312,6 +431,17 @@ export class Game {
     if (!this.alive) return;
     requestAnimationFrame(this._loop);
     const now = performance.now();
+    const dt = Math.min(0.05, (now - this._lastT) / 1000);
+    this._lastT = now;
+    if (this.solo) {
+      const elev = Sensors.floorTilt().elev;
+      if (this.phase === 'serve' && elev < DRIB.DOWN) {
+        if (!this._downSince) this._downSince = now;
+        if (now - this._downSince > 400) this.enterDribble();
+      } else this._downSince = 0;
+      if ((this.phase === 'dribble' || this.phase === 'dribbleWait') && elev > DRIB.UP) this.exitDribble();
+      if (this.phase === 'dribble') this.stepDribble(dt);
+    }
     const b = this.ball;
     if (b) {
       const p = (now - b.t0) / b.T;
@@ -333,6 +463,9 @@ export class Game {
     const rp = racketPoint(aim);
     const radius = (d) => Math.max(3, Math.atan(BALL_R / d) * R2D * ppd);
     const b = this.ball;
+
+    if (this.phase === 'dribble' || this.phase === 'dribbleWait') { this.drawDribble(ppd, radius); return; }
+    if (this.solo) this.drawWall(proj, now);
 
     let hot = false;
     if (b && b.kind === 'in') {
@@ -399,6 +532,87 @@ export class Game {
     }
   }
 
+  // קיר וירטואלי במרחק שנבחר, עם התחום המותר מודגש
+  drawWall(proj, now) {
+    const { ctx } = this;
+    const Y = this.dist, lo = -EYE_H, hi = 1.5, half = 3;
+    const pt = (x, z) => { const a = Game.toAngles(x, Y, z); return proj(a.yaw, a.pitch); };
+    const line = (x0, z0, x1, z1) => {
+      ctx.beginPath();
+      for (let i = 0; i <= 12; i++) {
+        const q = pt(x0 + (x1 - x0) * i / 12, z0 + (z1 - z0) * i / 12);
+        if (i) ctx.lineTo(q.x, q.y); else ctx.moveTo(q.x, q.y);
+      }
+      ctx.stroke();
+    };
+    const bx = (Y - HIT_PLANE) * Math.tan(this.settings.bounds * D2R);
+    ctx.save();
+    // התחום המותר
+    ctx.fillStyle = '#5ad1ff22';
+    ctx.beginPath();
+    [[-bx, lo], [bx, lo], [bx, hi], [-bx, hi]].forEach(([x, z], i) => { const q = pt(x, z); if (i) ctx.lineTo(q.x, q.y); else ctx.moveTo(q.x, q.y); });
+    ctx.closePath(); ctx.fill();
+    // רשת הקיר
+    ctx.strokeStyle = '#ffffff30'; ctx.lineWidth = 1;
+    for (let z = lo; z <= hi + 1e-6; z += 0.5) line(-half, z, half, z);
+    for (let x = -half; x <= half + 1e-6; x += 0.5) line(x, lo, x, hi);
+    ctx.strokeStyle = '#5ad1ffcc'; ctx.lineWidth = 3;
+    line(-bx, lo, -bx, hi); line(bx, lo, bx, hi);
+    ctx.strokeStyle = '#ffffff90'; ctx.lineWidth = 2;
+    line(-half, lo, half, lo);                         // קו הרצפה
+    // סימון מקום הפגיעה בקיר
+    const f = this.wallFlash;
+    if (f && now - f.t < 500) {
+      const q = pt(f.x, f.z), k = (now - f.t) / 500;
+      ctx.strokeStyle = `rgba(255,210,63,${1 - k})`; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(q.x, q.y, 8 + k * 40, 0, Math.PI * 2); ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // תצוגת כדרור: המצלמה מסתכלת על הרצפה, הכדור קופץ בין הרצפה למחבט
+  drawDribble(ppd, radius) {
+    const { ctx, W, H } = this;
+    const t = Sensors.floorTilt();
+    // נקודה על הרצפה/באוויר (bx,by בצירי הטלפון, dist = מרחק מהמצלמה) -> מסך
+    const scr = (bx, by, dist) => ({
+      x: W / 2 + (Math.atan2(bx, dist) * R2D + t.gamma) * ppd,
+      y: H / 2 - (Math.atan2(by, dist) * R2D - t.beta) * ppd,
+    });
+    const d = this.drib;
+    const catchR = this.dribbleCatchR();
+    const near = d && DRIB.H - d.z < DRIB.ZONE;
+    const under = d && Math.hypot(d.bx, d.by) <= catchR;
+    // המחבט: הקו האנכי מתחת לטלפון, באזור החבטה
+    const c = scr(0, 0, DRIB.ZONE);
+    const rr = Math.atan2(catchR, DRIB.ZONE) * R2D * ppd;
+    ctx.save();
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = near && under ? '#3dff7a' : '#ffffff88';
+    ctx.fillStyle = near && under ? '#3dff7a22' : '#ffffff10';
+    ctx.beginPath(); ctx.arc(c.x, c.y, rr, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.restore();
+    if (!d) return;
+    // צל על הרצפה – עוזר להבין איפה הכדור ובאיזה גובה
+    const sh = scr(d.bx, d.by, DRIB.H), sr = radius(DRIB.H) * 1.3;
+    ctx.save();
+    ctx.fillStyle = `rgba(0,0,0,${0.25 + 0.35 * (1 - d.z / DRIB.H)})`;
+    ctx.beginPath(); ctx.ellipse(sh.x, sh.y, sr, sr * 0.8, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+    const dist = Math.max(0.06, DRIB.H - d.z);
+    const p = scr(d.bx, d.by, dist);
+    this.drawBall(p.x, p.y, radius(dist));
+    // מד גובה בצד המסך: האזור הירוק = טווח החבטה
+    const x0 = W - 26, top = H * 0.25, bot = H * 0.75;
+    const zy = (z) => bot - (z / DRIB.H) * (bot - top);
+    ctx.save();
+    ctx.fillStyle = '#00000080'; ctx.fillRect(x0 - 8, top - 6, 16, bot - top + 12);
+    ctx.fillStyle = '#3dff7a66'; ctx.fillRect(x0 - 8, top - 6, 16, zy(DRIB.H - DRIB.ZONE) - top + 6);
+    ctx.fillStyle = '#ffd23f';
+    ctx.beginPath(); ctx.arc(x0, zy(d.z), 7, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+
   drawRacket(x, y, r, hot) {
     const ctx = this.ctx;
     ctx.save();
@@ -449,8 +663,13 @@ export class Game {
   updateHUD() {
     const S = this.S; if (!S) return;
     this.hud.me.textContent = S.balls[this.me];
-    this.hud.opp.textContent = S.balls[this.other];
-    this.hud.rally.textContent = S.rally;
-    this.hud.best.textContent = 'שיא ' + Math.max(S.best, S.rally);
+    this.hud.opp.textContent = this.solo ? '🧱' : S.balls[this.other];
+    if (this.drib) {
+      this.hud.rally.textContent = this.drib.count;
+      this.hud.best.textContent = 'שיא כדרור ' + this.dribBest;
+    } else {
+      this.hud.rally.textContent = S.rally;
+      this.hud.best.textContent = 'שיא ' + Math.max(S.best, S.rally);
+    }
   }
 }

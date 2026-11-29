@@ -5,13 +5,14 @@ export const wrap180 = (a) => ((a % 360) + 540) % 360 - 180;
 export const Sensors = {
   heading: 0, elev: 0,          // כיוון המצלמה האחורית בעולם (מעלות)
   roll: 0,                      // הטיית הטלפון סביב ציר המצלמה: חיובי = החלק העליון נוטה ימינה
+  beta: 0, gamma: 0,            // הזוויות הגולמיות של הדפדפן (לכדרור, כשהטלפון שטוח)
   refHeading: 0, refElev: 0,    // כיוון הייחוס – לעבר השחקן השני (נקבע בכיול)
   hasOrientation: false,
   hasMotion: false,
   swingThreshold: 14,           // סף עוצמה לזיהוי חבטה
   onSwing: null,
   history: [],                  // [{t, yaw, pitch, roll}] – לשליפת הכיוון רגע לפני החבטה
-  mouse: { yaw: 0, pitch: 0, roll: 0 },  // מצב מחשב שולחני (ללא חיישנים)
+  mouse: { yaw: 0, pitch: 0, roll: 0, down: false },  // מצב מחשב שולחני (ללא חיישנים); F = מצלמה לרצפה
   refMouse: { yaw: 0, pitch: 0 },
   _swing: null,
   _lastSwing: 0,
@@ -46,6 +47,7 @@ export const Sensors = {
       if (e.code === 'Space') { e.preventDefault(); this.fakeSwing(); }
       if (e.code === 'KeyQ') this.mouse.roll = -35;
       if (e.code === 'KeyE') this.mouse.roll = 35;
+      if (e.code === 'KeyF') this.mouse.down = !this.mouse.down;
     });
     window.addEventListener('keyup', (e) => {
       if (e.code === 'KeyQ' || e.code === 'KeyE') this.mouse.roll = 0;
@@ -59,6 +61,7 @@ export const Sensors = {
   _onOrientation(e) {
     if (e.alpha == null || e.beta == null) return;
     this.hasOrientation = true;
+    this.beta = e.beta; this.gamma = e.gamma || 0;
     const a = e.alpha * D2R, b = e.beta * D2R, g = (e.gamma || 0) * D2R;
     const ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(b), sb = Math.sin(b), cg = Math.cos(g), sg = Math.sin(g);
     const x = -ca * sg - sa * sb * cg;   // מזרח
@@ -129,6 +132,17 @@ export const Sensors = {
       return { yaw: this.mouse.yaw - this.refMouse.yaw, pitch: this.mouse.pitch - this.refMouse.pitch, roll: this.mouse.roll };
     }
     return { yaw: wrap180(this.heading - this.refHeading), pitch: this.elev - this.refElev, roll: this.roll };
+  },
+
+  // לכדרור: גובה המצלמה המוחלט (‎-90 = ישר לרצפה) והטיית הטלפון השטוח.
+  // gamma חיובי = הצד הימני נמוך יותר; beta חיובי = החלק העליון גבוה יותר.
+  floorTilt() {
+    if (this.hasOrientation) return { elev: this.elev, beta: this.beta, gamma: this.gamma };
+    return {
+      elev: this.mouse.down ? -88 : 0,
+      beta: (this.mouse.pitch - this.refMouse.pitch) * 0.6,
+      gamma: -(this.mouse.yaw - this.refMouse.yaw) * 0.6,
+    };
   },
 
   aimAt(t) {
