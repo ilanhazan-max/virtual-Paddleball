@@ -12,6 +12,14 @@ const HIT_PLANE = 0.55;   // מרחק נקודת החבטה מהגוף (מטר)
 const BALL_R = 0.045;     // רדיוס תצוגה של הכדור (מוגדל מעט לנראות)
 const ARC = 0.5;          // גובה קשת המעוף (מטר)
 const PITCH_MIN = -15, PITCH_MAX = 45;
+const MIN_DIST = 1.5;     // מרחק מינימלי לחישוב המסלול
+const lerpAngle = (a, b, t) => a + wrap180(b - a) * t;
+
+// נקודת ההגעה אצל המקבל (במערכת שלו), לפי כיוון החבטה של החובט.
+// השחקנים עומדים פנים אל פנים: ימינה אצל החובט = שמאלה אצל המקבל.
+function arrival(yaw, pitch) {
+  return { ty: clamp(-yaw * 0.9, -40, 40), tp: clamp((pitch - LIFT) * 0.8, -25, 30) };
+}
 
 export const LEVELS = {
   easy:   { hitRadius: 20, window: [0.55, 1.28], speedMul: 0.8, botMiss: 0.04 },
@@ -114,7 +122,10 @@ export class Game {
   onSwing({ power, aim, t }) {
     if (!this.alive) return;
     if (this.phase === 'serve') {
-      this.hitBall({ yaw: aim.yaw, pitch: aim.pitch + LIFT }, power);
+      // בהגשה הכדור יוצא מקו האמצע שמולך (לכיוון השותף) ונוטה לצד שאליו כיוונת,
+      // כך שהתנועה שהחובט רואה תואמת את הצד שבו הכדור יגיע לשותף.
+      const strike = { x: 0, z: -0.05 };
+      this.hitBall({ yaw: aim.yaw, pitch: aim.pitch + LIFT }, power, strike, aim);
       return;
     }
     if (this.phase !== 'incoming' || !this.ball) return;
@@ -130,14 +141,17 @@ export class Game {
     if (err > this.level.hitRadius) { this.fault(this.me, 'miss'); return; }
     // כיוון ההחזרה תלוי בדיוק הפגיעה ובתזמון
     const timing = (p - 0.95) * 30;
-    this.hitBall({ yaw: dy * 1.8 + timing + rand(-2, 2), pitch: dp * 1.4 + LIFT + rand(-2, 2) }, power);
+    this.hitBall({ yaw: dy * 1.8 + timing + rand(-2, 2), pitch: dp * 1.4 + LIFT + rand(-2, 2) }, power,
+      { x: pos.x, z: pos.z }, aim);
   }
 
-  hitBall(dir, power) {
+  // strike: נקודת הפגיעה במטרים (במערכת שלי); aim0: כיוון הטלפון ברגע החבטה
+  hitBall(dir, power, strike, aim0) {
     Sfx.hit();
     const bounds = this.settings.bounds;
+    const base = { kind: 'out', t0: performance.now(), sx: strike.x, sz: strike.z, aim0: { ...aim0 } };
     if (Math.abs(dir.yaw) > bounds || dir.pitch < PITCH_MIN || dir.pitch > PITCH_MAX) {
-      this.ball = { kind: 'out', t0: performance.now(), T: 900, yaw: clamp(dir.yaw, -70, 70), pitch: dir.pitch, wild: true };
+      this.ball = { ...base, T: 900, yaw: clamp(dir.yaw, -70, 70), pitch: dir.pitch, wild: true };
       this.fault(this.me, 'out');
       return;
     }
@@ -145,11 +159,16 @@ export class Game {
     const T = clamp(0.5 + (this.dist / speed) * 1.6, 0.9, 2.8);
     this.S.rally += 1;
     this.S.hits[this.me] += 1;
-    this.ball = { kind: 'out', t0: performance.now(), T: T * 1000, yaw: dir.yaw, pitch: dir.pitch, speed };
+    const { ty, tp } = arrival(dir.yaw, dir.pitch);
+    this.ball = {
+      ...base, T: T * 1000, yaw: dir.yaw, pitch: dir.pitch, speed,
+      ex: -HIT_PLANE * Math.tan(ty * D2R),   // היעד במערכת שלי (תמונת מראה של מה שהשותף יראה)
+      ez: HIT_PLANE * Math.tan(tp * D2R),
+    };
     this.phase = 'outgoing';
     this.updateHUD();
     this.say('', '');
-    this.send({ t: 'ball', yaw: dir.yaw, pitch: dir.pitch, T, speed, rally: this.S.rally });
+    this.send({ t: 'ball', yaw: dir.yaw, pitch: dir.pitch, sx: strike.x, sz: strike.z, T, speed, rally: this.S.rally });
     if (this.solo) this.later(() => this.botReceive(speed), T * 1000);
   }
 
@@ -157,8 +176,9 @@ export class Game {
     this.S.rally = m.rally;
     this.ball = {
       kind: 'in', t0: performance.now(), T: m.T * 1000,   // T נשלח בשניות; בכדור נשמר במילישניות
-      ty: clamp(-m.yaw * 0.9, -40, 40),               // תמונת מראה: ימינה אצלו = שמאלה אצלי
-      tp: clamp((m.pitch - LIFT) * 0.8, -25, 30),
+      ...arrival(m.yaw, m.pitch),
+      sx: -(m.sx || 0),                                    // נקודת הפגיעה אצלו, בתמונת מראה
+      sz: m.sz || 0,
     };
     this.phase = 'incoming';
     this.updateHUD();
@@ -226,32 +246,45 @@ export class Game {
     this.receiveBall({
       yaw: rand(-spread, spread),
       pitch: LIFT + rand(-8, 14),
+      sx: rand(-0.15, 0.15),
+      sz: 0,
       T: clamp(rand(1.5, 2.3) / pace, 0.9, 2.6),
       rally: this.S.rally,
     });
   }
 
   // ---------- גיאומטריה ----------
-  // מסלול הכדור המתקרב, במערכת הצירים של השחקן המקבל (x ימינה, y קדימה, z למעלה)
-  inPos(b, p) {
-    const D = this.dist;
-    const xe = HIT_PLANE * Math.tan(b.ty * D2R), ze = HIT_PLANE * Math.tan(b.tp * D2R);
-    const x = xe * p;
-    const y = Math.max(0.08, D + (HIT_PLANE - D) * p);
-    const z = ze * p + ARC * 4 * p * Math.max(0, 1 - p);
-    return { yaw: Math.atan2(x, y) * R2D, pitch: Math.atan2(z, y) * R2D, d: Math.hypot(x, y, z) };
+  // מסלול אחד משותף: מנקודת הפגיעה אצל החובט אל נקודת ההגעה אצל המקבל.
+  // כל שחקן מצייר אותו במערכת הצירים שלו (x ימינה, y קדימה, z למעלה).
+  get span() { return Math.max(this.dist, MIN_DIST); }
+
+  static toAngles(x, y, z) {
+    return { x, y, z, yaw: Math.atan2(x, y) * R2D, pitch: Math.atan2(z, y) * R2D, d: Math.hypot(x, y, z) };
   }
 
-  // מסלול הכדור המתרחק (קוסמטי – מראה את הכדור עף לעבר השותף)
+  // הכדור המתקרב, אצל המקבל
+  inPos(b, p) {
+    const D = this.span;
+    const xe = HIT_PLANE * Math.tan(b.ty * D2R), ze = HIT_PLANE * Math.tan(b.tp * D2R);
+    const x = b.sx + (xe - b.sx) * p;
+    const y = Math.max(0.08, (D - HIT_PLANE) - (D - 2 * HIT_PLANE) * p);
+    const z = b.sz + (ze - b.sz) * p + ARC * 4 * p * Math.max(0, 1 - p);
+    return Game.toAngles(x, y, z);
+  }
+
+  // הכדור המתרחק, אצל החובט
   outPos(b, p) {
-    const D = b.wild ? this.dist * 2 : this.dist - HIT_PLANE;
-    const x0 = HIT_PLANE * Math.tan(b.yaw * D2R), z0 = HIT_PLANE * Math.tan((b.pitch - LIFT) * D2R);
-    const xe = b.wild ? D * Math.tan(b.yaw * D2R) : HIT_PLANE * Math.tan(b.yaw * 0.9 * D2R);
-    const ze = b.wild ? D * Math.tan((b.pitch - LIFT) * D2R) : 0;
-    const x = x0 + (xe - x0) * p;
-    const y = HIT_PLANE + (D - HIT_PLANE) * p;
-    const z = z0 + (ze - z0) * p + ARC * 4 * p * (1 - p);
-    return { yaw: Math.atan2(x, y) * R2D, pitch: Math.atan2(z, y) * R2D, d: Math.hypot(x, y, z) };
+    const D = this.span;
+    if (b.wild) {   // חבטה מחוץ לתחום: הכדור ממשיך בכיוון החבטה
+      const far = D * 2;
+      const x = b.sx + far * Math.tan(b.yaw * D2R) * p;
+      const z = b.sz + far * Math.tan((b.pitch - LIFT) * D2R) * p + ARC * 4 * p * (1 - p);
+      return Game.toAngles(x, HIT_PLANE + (far - HIT_PLANE) * p, z);
+    }
+    const x = b.sx + (b.ex - b.sx) * p;
+    const y = HIT_PLANE + (D - 2 * HIT_PLANE) * p;
+    const z = b.sz + (b.ez - b.sz) * p + ARC * 4 * p * (1 - p);
+    return Game.toAngles(x, y, z);
   }
 
   // ---------- תצוגה ----------
@@ -319,8 +352,23 @@ export class Game {
     }
 
     if (b && b.kind === 'out') {
+      // תנועת ההנפה מסובבת את הטלפון בחדות. כדי שהכדור לא ייראה עף לצד הלא נכון,
+      // מציירים אותו ביחס לכיוון הטלפון ברגע החבטה, ועוברים בהדרגה לכיוון הנוכחי.
       const p = Math.min(1, (now - b.t0) / b.T);
-      const pos = this.outPos(b, p), s = proj(pos.yaw, pos.pitch);
+      const k = Math.min(1, p / 0.6), blend = k * k * (3 - 2 * k);
+      const view = { yaw: lerpAngle(b.aim0.yaw, aim.yaw, blend), pitch: b.aim0.pitch + (aim.pitch - b.aim0.pitch) * blend };
+      const vproj = (yaw, pitch) => ({ x: W / 2 + wrap180(yaw - view.yaw) * ppd, y: H / 2 - (pitch - view.pitch) * ppd });
+      for (let i = 6; i >= 1; i--) {   // שובל
+        const q = p - i * 0.035;
+        if (q <= 0) continue;
+        const tp = this.outPos(b, q), ts = vproj(tp.yaw, tp.pitch);
+        ctx.save();
+        ctx.globalAlpha = 0.35 * (1 - i / 7);
+        ctx.fillStyle = '#ffd23f';
+        ctx.beginPath(); ctx.arc(ts.x, ts.y, radius(tp.d) * (1 - i * 0.08), 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+      }
+      const pos = this.outPos(b, p), s = vproj(pos.yaw, pos.pitch);
       this.drawBall(s.x, s.y, radius(pos.d));
     }
   }
