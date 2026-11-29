@@ -13,6 +13,25 @@ const BALL_R = 0.045;     // רדיוס תצוגה של הכדור (מוגדל �
 const ARC = 0.5;          // גובה קשת המעוף (מטר)
 const PITCH_MIN = -15, PITCH_MAX = 45;
 const MIN_DIST = 1.5;     // מרחק מינימלי לחישוב המסלול
+const REACH = 30;         // "אורך" המחבט במעלות: הטיית הטלפון מזיזה את ראש המחבט לצדדים
+const ROLL_DEADZONE = 4;  // הטיה קטנה מזו נחשבת כטלפון ישר
+
+// ראש המחבט נע סביב היד, כמו מטקה אמיתית: הטיה ימינה מזיזה אותו ימינה (ומעט למטה).
+// כך אפשר להגיע לכדור שמגיע לצד בלי לסובב את כל הגוף.
+export function racketPoint(aim) {
+  let r = clamp(aim.roll || 0, -75, 75);
+  r = Math.sign(r) * Math.max(0, Math.abs(r) - ROLL_DEADZONE) * D2R;
+  return { yaw: aim.yaw + REACH * Math.sin(r), pitch: aim.pitch - REACH * (1 - Math.cos(r)) };
+}
+
+// הטלה למסך: זווית בעולם -> נקודה על המסך, כולל סיבוב התמונה כשהטלפון מוטה
+function projector(view, W, H, ppd) {
+  const r = (view.roll || 0) * D2R, c = Math.cos(r), s = Math.sin(r);
+  return (yaw, pitch) => {
+    const dx = wrap180(yaw - view.yaw) * ppd, dy = -(pitch - view.pitch) * ppd;
+    return { x: W / 2 + dx * c + dy * s, y: H / 2 - dx * s + dy * c };
+  };
+}
 const lerpAngle = (a, b, t) => a + wrap180(b - a) * t;
 
 // נקודת ההגעה אצל המקבל (במערכת שלו), לפי כיוון החבטה של החובט.
@@ -136,7 +155,8 @@ export class Game {
     if (p < w0) { this.fault(this.me, 'early'); return; }
     if (p > w1) return;                         // מאוחר – יטופל כפסילה בהמשך
     const pos = this.inPos(b, Math.min(p, 1.05));
-    const dy = wrap180(aim.yaw - pos.yaw), dp = aim.pitch - pos.pitch;
+    const rp = racketPoint(aim);                // ראש המחבט, כולל הטיית הטלפון
+    const dy = wrap180(rp.yaw - pos.yaw), dp = rp.pitch - pos.pitch;
     const err = Math.hypot(dy, dp);
     if (err > this.level.hitRadius) { this.fault(this.me, 'miss'); return; }
     // כיוון ההחזרה תלוי בדיוק הפגיעה ובתזמון
@@ -309,7 +329,8 @@ export class Game {
     ctx.clearRect(0, 0, W, H);
     const aim = Sensors.aim();
     const ppd = Camera.pxPerDeg(W, H);
-    const proj = (yaw, pitch) => ({ x: W / 2 + wrap180(yaw - aim.yaw) * ppd, y: H / 2 - (pitch - aim.pitch) * ppd });
+    const proj = projector(aim, W, H, ppd);
+    const rp = racketPoint(aim);
     const radius = (d) => Math.max(3, Math.atan(BALL_R / d) * R2D * ppd);
     const b = this.ball;
 
@@ -317,14 +338,15 @@ export class Game {
     if (b && b.kind === 'in') {
       const p = (now - b.t0) / b.T;
       const pos = this.inPos(b, Math.min(p, 1.05));
-      const err = Math.hypot(wrap180(aim.yaw - pos.yaw), aim.pitch - pos.pitch);
+      const err = Math.hypot(wrap180(rp.yaw - pos.yaw), rp.pitch - pos.pitch);
       hot = p > this.level.window[0] - 0.1 && err < this.level.hitRadius;
     }
-    this.drawRacket(W / 2, H / 2, this.level.hitRadius * ppd, hot);
+    const rs = proj(rp.yaw, rp.pitch);         // הטיה מזיזה את המחבט על המסך לצד ההטיה
+    this.drawRacket(rs.x, rs.y, this.level.hitRadius * ppd, hot);
 
     if (this.phase === 'serve') {
       const bob = Math.sin(now / 280) * 5;
-      this.drawBall(W / 2, H / 2 + bob, radius(HIT_PLANE));
+      this.drawBall(rs.x, rs.y + bob, radius(HIT_PLANE));   // הכדור על המחבט
     }
 
     if (b && b.kind === 'in') {
@@ -356,8 +378,12 @@ export class Game {
       // מציירים אותו ביחס לכיוון הטלפון ברגע החבטה, ועוברים בהדרגה לכיוון הנוכחי.
       const p = Math.min(1, (now - b.t0) / b.T);
       const k = Math.min(1, p / 0.6), blend = k * k * (3 - 2 * k);
-      const view = { yaw: lerpAngle(b.aim0.yaw, aim.yaw, blend), pitch: b.aim0.pitch + (aim.pitch - b.aim0.pitch) * blend };
-      const vproj = (yaw, pitch) => ({ x: W / 2 + wrap180(yaw - view.yaw) * ppd, y: H / 2 - (pitch - view.pitch) * ppd });
+      const view = {
+        yaw: lerpAngle(b.aim0.yaw, aim.yaw, blend),
+        pitch: b.aim0.pitch + (aim.pitch - b.aim0.pitch) * blend,
+        roll: lerpAngle(b.aim0.roll || 0, aim.roll || 0, blend),
+      };
+      const vproj = projector(view, W, H, ppd);
       for (let i = 6; i >= 1; i--) {   // שובל
         const q = p - i * 0.035;
         if (q <= 0) continue;
