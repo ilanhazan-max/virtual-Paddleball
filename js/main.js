@@ -4,6 +4,8 @@ import { Net, parseCode, peerParam, describeError } from './net.js?v=dev';
 import { Game } from './game.js?v=dev';
 import { Sfx } from './sfx.js?v=dev';
 import { t, setLang, getLang, applyToPage, LANGS } from './i18n.js?v=dev';
+import { View } from './view.js?v=dev';
+import { VERSION } from './version.js?v=dev';
 
 const $ = (id) => document.getElementById(id);
 const video = $('cam');
@@ -53,6 +55,8 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const meters = (v) => t('meters', { v: Number(v).toFixed(1) });
 
 // ---------- שפה ----------
+View.init($('ui'));
+$('app-version').textContent = 'v ' + VERSION;
 const langSel = $('set-lang');
 // הרשימה כתובה ב‑HTML; משלימים רק שפה שחסרה בה
 Object.entries(LANGS).forEach(([code, { name }]) => {
@@ -67,13 +71,14 @@ applyToPage();
 
 function clearOverlay() {
   const dpr = window.devicePixelRatio || 1;
-  overlay.width = innerWidth * dpr; overlay.height = innerHeight * dpr;
+  overlay.width = View.w() * dpr; overlay.height = View.h() * dpr;
   octx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  octx.clearRect(0, 0, innerWidth, innerHeight);
+  octx.clearRect(0, 0, View.w(), View.h());
 }
 
 // הרשאות: חייבות להתבקש בלחיצה של המשתמש (במיוחד ב‑iPhone)
 async function prepareDevice() {
+  const locking = View.lock();          // מסך מלא + נעילה לאורך (חייב להתחיל בתוך הלחיצה)
   Sfx.init();
   const ok = await Sensors.requestPermission();
   Sensors.start();
@@ -81,7 +86,7 @@ async function prepareDevice() {
   const cam = await Camera.start(video);
   if (!cam) toast(t('toast.noCamera'));
   try { if ('wakeLock' in navigator) app.wakeLock = await navigator.wakeLock.request('screen'); } catch { /* */ }
-  try { await screen.orientation.lock('portrait'); } catch { /* */ }
+  await locking;
 }
 
 function resetSession() {
@@ -120,9 +125,12 @@ function setupNet(net) {
       showJoinError(t('conn.lostBeforeStart'));
     }
   };
-  net.onStatus = (text) => {
-    if (app.mode === 'host') $('host-status').textContent = text;
-    else $('connect-status').textContent = text;
+  net.onStatus = (text, details) => {
+    if (app.mode === 'host') {
+      $('host-status').textContent = text;
+      $('host-details').hidden = !details;
+      $('host-details').textContent = details ? `${details} · v ${VERSION}` : '';
+    } else $('connect-status').textContent = text;
   };
 }
 
@@ -268,6 +276,7 @@ async function doJoin(code) {
   $('connect-title').textContent = t('conn.title');
   $('connect-spinner').hidden = false;
   $('connect-error').hidden = true;
+  $('connect-details').hidden = true;
   $('connect-actions').hidden = true;
   $('connect-status').textContent = t('conn.connecting');
   if (app.net) { app.net.onClose = () => {}; app.net.close(); }
@@ -282,13 +291,16 @@ async function doJoin(code) {
     console.error(e);
     if (app.net !== net) return;
     app.net = null;
-    showJoinError(describeError(e));
+    showJoinError(describeError(e), e && e.diag);
   }
 }
 
-function showJoinError(text) {
+function showJoinError(text, diag) {
   if (app.net) { app.net.onClose = () => {}; app.net.close(); app.net = null; }
   show('scr-connect');
+  // פרטים טכניים קטנים – כדי לאבחן למה החיבור נכשל (שלב, מצב ICE, סוגי נתיבים, גרסה)
+  $('connect-details').textContent = (diag ? diag + ' · ' : '') + 'v ' + VERSION;
+  $('connect-details').hidden = false;
   $('connect-code').textContent = app.joinCode || '';
   $('connect-icon').textContent = '⚠️';
   $('connect-title').textContent = t('conn.failTitle');
@@ -387,19 +399,21 @@ async function runDetection() {
 }
 
 function drawDetection(person) {
-  octx.clearRect(0, 0, innerWidth, innerHeight);
+  octx.clearRect(0, 0, View.w(), View.h());
   if (!person) return;
+  // הווידאו ממלא את המסך האמיתי; ממירים את פינות המסגרת לשכבת הממשק (שעשויה להיות מסובבת)
   const { s, ox, oy } = Camera.coverTransform(innerWidth, innerHeight);
   const [x, y, w, h] = person.bbox;
+  const a = View.fromViewport(x * s + ox, y * s + oy), b = View.fromViewport((x + w) * s + ox, (y + h) * s + oy);
   octx.strokeStyle = '#3dff7a'; octx.lineWidth = 3;
-  octx.strokeRect(x * s + ox, y * s + oy, w * s, h * s);
+  octx.strokeRect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y));
 }
 
 $('btn-ready').onclick = () => {
   Sfx.init();
   Sensors.calibrate();           // הכיוון הנוכחי = הכיוון אל השותף
   stopCalibration();
-  octx.clearRect(0, 0, innerWidth, innerHeight);
+  octx.clearRect(0, 0, View.w(), View.h());
   if (app.myDist == null) app.myDist = parseFloat($('calib-slider').value);
   app.ready = true;
   if (app.mode === 'solo') {

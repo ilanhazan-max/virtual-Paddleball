@@ -11,6 +11,8 @@ html, body {
   object-fit: cover; z-index: 0; background: #000; display: none;
 }
 body.cam-on #cam { display: block; }
+#ui { position: fixed; left: 0; top: 0; width: 100%; height: 100%; z-index: 1; overflow: hidden; }
+.version, .details { font-size: .72rem; opacity: .55; margin: 2px 0; direction: ltr; font-family: ui-monospace, monospace; }
 #overlay { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 1; pointer-events: none; }
 
 .screen {
