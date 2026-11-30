@@ -1,3 +1,5 @@
+import { t } from './i18n.js';
+
 // חיבור ישיר בין שני הטלפונים (WebRTC דרך PeerJS). קוד ה‑QR מכיל את מזהה המשחק.
 const PREFIX = 'vmatkot-';
 const ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
@@ -31,13 +33,12 @@ export function parseCode(text) {
 
 // הודעות שגיאה ברורות לפי סוג הבעיה
 export function describeError(e) {
-  const t = e && e.type;
-  if (t === 'peer-unavailable') return 'המשחק לא נמצא. ודא שהשחקן הראשי עדיין במסך עם קוד ה‑QR ושהקוד נכון.';
-  if (t === 'network' || t === 'server-error' || t === 'socket-error' || t === 'socket-closed')
-    return 'אין חיבור לשרת ההתחברות. בדוק את חיבור האינטרנט ונסה שוב.';
-  if (t === 'browser-incompatible') return 'הדפדפן לא תומך בחיבור ישיר. נסה Chrome או Safari מעודכנים.';
-  if (e && e.message === 'timeout') return 'החיבור הישיר בין הטלפונים לא הצליח. נסו ששני הטלפונים יהיו באותה רשת Wi‑Fi, או ששניהם על גלישה סלולרית.';
-  return 'החיבור נכשל (' + (t || (e && e.message) || 'שגיאה') + '). נסה שוב.';
+  const type = e && e.type;
+  if (type === 'peer-unavailable') return t('e.notFound');
+  if (type === 'network' || type === 'server-error' || type === 'socket-error' || type === 'socket-closed') return t('e.server');
+  if (type === 'browser-incompatible') return t('e.browser');
+  if (e && e.message === 'timeout') return t('e.timeout');
+  return t('e.generic', { code: type || (e && e.message) || '?' });
 }
 
 export class Net {
@@ -61,7 +62,7 @@ export class Net {
         // רק שותף אחד – אבל ניסיון קודם שלא נפתח (נתקע או נכשל) לא חוסם ניסיון חדש
         if (this.connected) { conn.close(); return; }
         if (this.conn) this._drop(this.conn);
-        this.onStatus('השחקן השני מתחבר…');
+        this.onStatus(t('s.partnerConnecting'));
         this._bind(conn);
       });
       peer.on('error', (e) => {
@@ -99,18 +100,18 @@ export class Net {
 
   _joinOnce(code, i) {
     return new Promise((resolve, reject) => {
-      this.onStatus(i ? 'מנסה שוב…' : 'מתחבר לשרת ההתחברות…');
+      this.onStatus(t(i ? 's.retrying' : 's.server'));
       const peer = new Peer(peerOptions());
       this.peer = peer;
       let timer = setTimeout(() => reject(new Error('timeout')), 15000);
       peer.on('error', (e) => { clearTimeout(timer); reject(e); });
       peer.on('open', () => {
-        this.onStatus('מחפש את המשחק ' + code + '…');
+        this.onStatus(t('s.finding', { code }));
         const conn = peer.connect(PREFIX + code, { reliable: true });
         clearTimeout(timer);
         timer = setTimeout(() => reject(new Error('timeout')), 15000);
         conn.on('iceStateChanged', (st) => {
-          if (st === 'checking') this.onStatus('יוצר חיבור ישיר בין הטלפונים…');
+          if (st === 'checking') this.onStatus(t('s.direct'));
           if (st === 'failed') { clearTimeout(timer); reject(new Error('timeout')); }
         });
         this._bind(conn, () => { clearTimeout(timer); resolve(); });

@@ -1,12 +1,12 @@
 <!doctype html>
-<html lang="he" dir="rtl">
+<html lang="en" dir="ltr">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#0b3d5c" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <title>מטקות וירטואליות</title>
+  <title>Virtual Paddleball</title>
   <link rel="manifest" href="manifest.json" />
   <link rel="stylesheet" href="css/style.css" />
   <script src="vendor/peerjs.min.js"></script>
@@ -14,124 +14,128 @@
   <script src="vendor/jsQR.js"></script>
 </head>
 <body>
+  <!-- כל הטקסטים מתורגמים לפי data-i18n (ראו js/strings.js). הטקסט כאן הוא האנגלי, כברירת מחדל. -->
   <video id="cam" playsinline muted autoplay></video>
   <canvas id="overlay"></canvas>
 
   <!-- מסך פתיחה -->
   <section id="scr-home" class="screen solid active">
     <div class="logo">🏓</div>
-    <h1>מטקות וירטואליות</h1>
-    <p class="lead">כמה שחקנים משחקים?</p>
+    <h1 data-i18n="app.title">Virtual Paddleball</h1>
+    <p class="lead" data-i18n="home.howMany">How many players?</p>
     <div class="col">
-      <button id="btn-solo" class="big">👤 שחקן יחיד – מול קיר</button>
-      <button id="btn-duo" class="big">👥 שני שחקנים</button>
+      <button id="btn-solo" class="big" data-i18n="home.solo">👤 Single player – vs. wall</button>
+      <button id="btn-duo" class="big" data-i18n="home.duo">👥 Two players</button>
     </div>
     <div id="duo-opts" class="col" hidden>
-      <button id="btn-host" class="primary">יצירת משחק (שחקן ראשי) – הפקת קוד QR</button>
-      <button id="btn-join" class="primary">הצטרפות למשחק – סריקת קוד QR</button>
+      <button id="btn-host" class="primary" data-i18n="home.host">Create game (main player) – show QR code</button>
+      <button id="btn-join" class="primary" data-i18n="home.join">Join game – scan QR code</button>
     </div>
 
     <details class="settings">
-      <summary>⚙️ הגדרות</summary>
-      <label>כדורים לכל שחקן
+      <summary data-i18n="set.title">⚙️ Settings</summary>
+      <label><span data-i18n="set.lang">Language</span> 🌐
+        <select id="set-lang"></select>
+      </label>
+      <label><span data-i18n="set.balls">Balls per player</span>
         <input id="set-balls" type="number" min="1" max="30" value="10" />
       </label>
-      <label>רמת קושי
+      <label><span data-i18n="set.level">Difficulty</span>
         <select id="set-level">
-          <option value="easy">קל</option>
-          <option value="normal" selected>רגיל</option>
-          <option value="hard">קשה</option>
+          <option value="easy" data-i18n="lvl.easy">Easy</option>
+          <option value="normal" selected data-i18n="lvl.normal">Normal</option>
+          <option value="hard" data-i18n="lvl.hard">Hard</option>
         </select>
       </label>
-      <label>רוחב התחום: <b id="set-bounds-val">25</b>°
+      <label><span data-i18n="set.bounds">Court width:</span> <b id="set-bounds-val">25</b>°
         <input id="set-bounds" type="range" min="10" max="45" value="25" />
       </label>
-      <label>רגישות חבטה: <b id="set-sens-val">11</b>
+      <label><span data-i18n="set.sens">Swing sensitivity:</span> <b id="set-sens-val">11</b>
         <input id="set-sens" type="range" min="6" max="30" value="11" />
-        <small>ערך נמוך = חבטה קלה יותר מספיקה</small>
+        <small data-i18n="set.sensHint">Lower value = a lighter swing is enough</small>
       </label>
     </details>
-    <p class="hint">נדרשת גישה למצלמה ולחיישני התנועה של הטלפון.</p>
+    <p class="hint" data-i18n="home.hint">Camera and motion sensor access is required.</p>
   </section>
 
   <!-- הוזמנת דרך קישור -->
   <section id="scr-invite" class="screen solid">
     <div class="logo">📨</div>
-    <h2>הוזמנת למשחק מטקות!</h2>
-    <p>קוד משחק: <b id="invite-code"></b></p>
-    <button id="btn-invite-join" class="big primary">הצטרף עכשיו</button>
-    <button class="link back">חזרה</button>
+    <h2 data-i18n="inv.title">You're invited to a paddleball game!</h2>
+    <p><span data-i18n="inv.code">Game code:</span> <b id="invite-code" class="code"></b></p>
+    <button id="btn-invite-join" class="big primary" data-i18n="inv.join">Join now</button>
+    <button class="link back" data-i18n="back">Back</button>
   </section>
 
   <!-- מארח: קוד QR -->
   <section id="scr-host" class="screen solid">
-    <h2>שחקן ראשי</h2>
-    <p>השחקן השני סורק את הקוד כדי להצטרף:</p>
+    <h2 data-i18n="host.title">Main player</h2>
+    <p data-i18n="host.scan">The second player scans this code to join:</p>
     <div id="qr" class="qr"></div>
-    <p>קוד ידני: <b id="host-code" class="code"></b></p>
-    <p id="host-status" class="status">מתחבר לשרת…</p>
-    <button class="link back">ביטול</button>
+    <p><span data-i18n="host.manual">Manual code:</span> <b id="host-code" class="code"></b></p>
+    <p id="host-status" class="status" data-i18n="host.connecting">Connecting to server…</p>
+    <button class="link back" data-i18n="cancel">Cancel</button>
   </section>
 
   <!-- מצטרף: סריקה -->
   <section id="scr-join" class="screen cam">
     <div class="scan-frame"></div>
     <div class="panel bottom">
-      <p>כוון את המצלמה לקוד ה‑QR שבטלפון של השחקן הראשי</p>
+      <p data-i18n="join.aim">Point the camera at the QR code on the main player's phone</p>
       <div class="row">
-        <input id="join-code" maxlength="6" placeholder="או הקלד קוד" autocomplete="off" />
-        <button id="btn-join-manual">הצטרף</button>
+        <input id="join-code" maxlength="6" placeholder="or type code" autocomplete="off" data-i18n-placeholder="join.placeholder" />
+        <button id="btn-join-manual" data-i18n="join.btn">Join</button>
       </div>
       <p id="join-status" class="status"></p>
-      <button class="link back">ביטול</button>
+      <button class="link back" data-i18n="cancel">Cancel</button>
     </div>
   </section>
 
   <!-- מתחבר למשחק -->
   <section id="scr-connect" class="screen solid">
     <div class="logo" id="connect-icon">🔗</div>
-    <h2><span id="connect-title">מתחבר למשחק</span> <span id="connect-code" class="code"></span></h2>
+    <h2><span id="connect-title" data-i18n="conn.title">Connecting to game</span> <span id="connect-code" class="code"></span></h2>
     <div id="connect-spinner" class="spinner"></div>
     <p id="connect-status" class="status"></p>
     <p id="connect-error" class="error" hidden></p>
     <div id="connect-actions" class="col" hidden>
-      <button id="btn-connect-retry" class="big primary">נסה שוב</button>
-      <button id="btn-connect-scan">סריקת קוד אחר</button>
+      <button id="btn-connect-retry" class="big primary" data-i18n="conn.retry">Try again</button>
+      <button id="btn-connect-scan" data-i18n="conn.scanOther">Scan another code</button>
     </div>
-    <button class="link back">חזרה למסך הראשי</button>
+    <button class="link back" data-i18n="conn.home">Back to home screen</button>
   </section>
 
   <!-- כיול -->
   <section id="scr-calib" class="screen cam">
     <div class="crosshair"></div>
     <div class="panel top">
-      <p id="calib-title"><b>עמדו במרחק של 2–3 מטרים וכוונו את המצלמה אחד לשני</b></p>
+      <p><b id="calib-title" data-i18n="calib.titleDuo">Stand 2–3 meters apart and point your cameras at each other</b></p>
       <p id="calib-hint" class="status"></p>
     </div>
     <div class="panel bottom">
-      <p>מרחק משוער: <b id="calib-dist">—</b></p>
-      <label class="slider">תיקון ידני:
+      <p><span data-i18n="calib.dist">Estimated distance:</span> <b id="calib-dist">—</b></p>
+      <label class="slider"><span data-i18n="calib.manual">Manual adjust:</span>
         <input id="calib-slider" type="range" min="1" max="5" step="0.1" value="2.5" />
-        <span id="calib-slider-val">2.5 מ'</span>
+        <span id="calib-slider-val">2.5 m</span>
       </label>
       <p id="calib-partner" class="status"></p>
       <p id="calib-sensor" class="sensor-line"></p>
-      <button id="btn-ready" class="big primary">אני מוכן – כיילתי</button>
-      <button class="link back">יציאה</button>
+      <button id="btn-ready" class="big primary" data-i18n="calib.readyDuo">I'm ready – calibrated</button>
+      <button class="link back" data-i18n="calib.exit">Exit</button>
     </div>
   </section>
 
   <!-- משחק -->
   <section id="scr-game" class="screen cam game">
     <div class="hud">
-      <div class="hud-box me"><span id="hud-me-name">אתה</span><b id="hud-me">10</b><small>כדורים</small></div>
-      <div class="hud-box mid"><small>רצף</small><b id="hud-rally">0</b><small id="hud-best">שיא 0</small></div>
-      <div class="hud-box opp"><span id="hud-opp-name">שותף</span><b id="hud-opp">10</b><small>כדורים</small></div>
+      <div class="hud-box me"><span id="hud-me-name" data-i18n="hud.you">You</span><b id="hud-me">10</b><small data-i18n="hud.balls">balls</small></div>
+      <div class="hud-box mid"><small data-i18n="hud.rally">Rally</small><b id="hud-rally">0</b><small id="hud-best">Best 0</small></div>
+      <div class="hud-box opp"><span id="hud-opp-name" data-i18n="hud.partner">Partner</span><b id="hud-opp">10</b><small id="hud-opp-sub" data-i18n="hud.balls">balls</small></div>
     </div>
     <div id="msg" class="msg"></div>
     <div id="msg-sub" class="msg-sub"></div>
     <button id="btn-quit" class="link quit">✕</button>
-    <button id="btn-recenter" class="link recenter" title="כוון אל השותף ולחץ כדי לאפס כיוון">🎯</button>
+    <button id="btn-recenter" class="link recenter" title="Point at your partner and tap to reset direction" data-i18n-title="recenter.title">🎯</button>
   </section>
 
   <!-- סיום -->
@@ -139,9 +143,9 @@
     <div class="logo" id="over-icon">🏆</div>
     <h2 id="over-title"></h2>
     <p id="over-stats"></p>
-    <button id="btn-rematch" class="big primary">משחק חוזר</button>
-    <p id="over-wait" class="status" hidden>ממתין לשחקן הראשי…</p>
-    <button id="btn-home" class="link">מסך ראשי</button>
+    <button id="btn-rematch" class="big primary" data-i18n="over.rematch">Rematch</button>
+    <p id="over-wait" class="status" hidden data-i18n="over.wait">Waiting for the main player…</p>
+    <button id="btn-home" class="link" data-i18n="over.home">Home screen</button>
   </section>
 
   <div id="toast" class="toast"></div>

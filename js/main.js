@@ -3,6 +3,7 @@ import { Camera, Vision } from './vision.js';
 import { Net, parseCode, peerParam, describeError } from './net.js';
 import { Game } from './game.js';
 import { Sfx } from './sfx.js';
+import { t, setLang, getLang, applyToPage, LANGS } from './i18n.js';
 
 const $ = (id) => document.getElementById(id);
 const video = $('cam');
@@ -49,6 +50,18 @@ function readSettings() {
   };
 }
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const meters = (v) => t('meters', { v: Number(v).toFixed(1) });
+
+// ---------- שפה ----------
+const langSel = $('set-lang');
+Object.entries(LANGS).forEach(([code, { name }]) => {
+  const o = document.createElement('option');
+  o.value = code; o.textContent = name;
+  langSel.appendChild(o);
+});
+langSel.value = getLang();
+langSel.onchange = () => setLang(langSel.value);
+applyToPage();
 
 function clearOverlay() {
   const dpr = window.devicePixelRatio || 1;
@@ -62,9 +75,9 @@ async function prepareDevice() {
   Sfx.init();
   const ok = await Sensors.requestPermission();
   Sensors.start();
-  if (!ok) toast('אין גישה לחיישני התנועה – ניתן לשחק עם רווח/קליק');
+  if (!ok) toast(t('toast.noSensors'));
   const cam = await Camera.start(video);
-  if (!cam) toast('לא ניתן להפעיל את המצלמה. ודא שהאתר נפתח ב‑https ושניתנה הרשאה.');
+  if (!cam) toast(t('toast.noCamera'));
   try { if ('wakeLock' in navigator) app.wakeLock = await navigator.wakeLock.request('screen'); } catch { /* */ }
   try { await screen.orientation.lock('portrait'); } catch { /* */ }
 }
@@ -89,7 +102,7 @@ function setupNet(net) {
   net.onMessage = (m) => route(m);
   net.onClose = () => {
     if (app.game) {                       // באמצע משחק – חוזרים למסך הראשי
-      toast('החיבור לשחקן השני נותק');
+      toast(t('toast.lost'));
       goHome();
       return;
     }
@@ -98,11 +111,11 @@ function setupNet(net) {
     clearOverlay();
     app.ready = false; app.partnerReady = false; app.partnerDist = null;
     if (app.mode === 'host') {
-      toast('השחקן השני התנתק – אפשר להתחבר שוב עם אותו קוד');
+      toast(t('toast.partnerLeft'));
       show('scr-host');
-      $('host-status').textContent = 'ממתין לשחקן השני…';
+      $('host-status').textContent = t('host.waiting');
     } else {
-      showJoinError('החיבור לשחקן הראשי נותק לפני תחילת המשחק.');
+      showJoinError(t('conn.lostBeforeStart'));
     }
   };
   net.onStatus = (text) => {
@@ -118,7 +131,7 @@ function route(m) {
     case 'ready':
       app.partnerReady = true;
       app.partnerDist = m.dist;
-      $('calib-partner').textContent = 'השותף מוכן ✔';
+      $('calib-partner').textContent = t('calib.partnerReady');
       maybeStart();
       break;
     case 'start':
@@ -143,11 +156,11 @@ $('btn-host').onclick = async () => {
   await prepareDevice();
   app.mode = 'host'; app.me = 'A'; app.settings = readSettings();
   show('scr-host');
-  $('host-status').textContent = 'מתחבר לשרת…';
+  $('host-status').textContent = t('host.connecting');
   $('qr').innerHTML = '';
   const net = new Net();
   setupNet(net);
-  net.onOpen = () => { toast('השחקן השני הצטרף!'); goCalibrate(); };
+  net.onOpen = () => { toast(t('toast.joined')); goCalibrate(); };
   try {
     const code = await net.host();
     const url = `${location.origin}${location.pathname}?join=${code}` + (peerParam ? `&peer=${encodeURIComponent(peerParam)}` : '');
@@ -155,10 +168,10 @@ $('btn-host').onclick = async () => {
     qr.addData(url); qr.make();
     $('qr').innerHTML = `<img alt="QR" src="${qr.createDataURL(8, 0)}">`;
     $('host-code').textContent = code;
-    $('host-status').textContent = 'ממתין לשחקן השני…';
+    $('host-status').textContent = t('host.waiting');
   } catch (e) {
     console.error(e);
-    $('host-status').textContent = 'שגיאה ביצירת המשחק. בדוק חיבור לאינטרנט ונסה שוב.';
+    $('host-status').textContent = t('host.error');
   }
 };
 
@@ -166,13 +179,13 @@ $('btn-join').onclick = async () => {
   await prepareDevice();
   app.mode = 'guest'; app.me = 'B';
   show('scr-join');
-  $('join-status').textContent = Camera.stream ? 'מחפש קוד…' : 'אין מצלמה – הקלד את הקוד';
+  $('join-status').textContent = Camera.stream ? t('join.searching') : t('join.noCam');
   startScan();
 };
 
 $('btn-join-manual').onclick = () => {
   const code = parseCode($('join-code').value);
-  if (!code) { $('join-status').textContent = 'קוד לא תקין (6 תווים)'; return; }
+  if (!code) { $('join-status').textContent = t('join.badCode'); return; }
   doJoin(code);
 };
 
@@ -182,7 +195,7 @@ $('btn-quit').onclick = goHome;
 $('btn-recenter').onclick = (e) => {
   e.stopPropagation();
   Sensors.calibrate();
-  toast(app.mode === 'solo' ? 'הכיוון אופס – הקיר מולך' : 'הכיוון אופס – השותף מולך');
+  toast(t(app.mode === 'solo' ? 'toast.recenterSolo' : 'toast.recenterDuo'));
 };
 $('btn-recenter').onpointerdown = (e) => e.stopPropagation();   // שלא ייחשב כחבטה במחשב
 $('btn-home').onclick = goHome;
@@ -250,18 +263,18 @@ async function doJoin(code) {
   show('scr-connect');
   $('connect-code').textContent = code;
   $('connect-icon').textContent = '🔗';
-  $('connect-title').textContent = 'מתחבר למשחק';
+  $('connect-title').textContent = t('conn.title');
   $('connect-spinner').hidden = false;
   $('connect-error').hidden = true;
   $('connect-actions').hidden = true;
-  $('connect-status').textContent = 'מתחבר…';
+  $('connect-status').textContent = t('conn.connecting');
   if (app.net) { app.net.onClose = () => {}; app.net.close(); }
   const net = new Net();
   setupNet(net);
   try {
     await net.join(code);
     if (app.net !== net) return;          // המשתמש יצא בינתיים
-    toast('מחובר!');
+    toast(t('conn.ok'));
     goCalibrate();
   } catch (e) {
     console.error(e);
@@ -276,7 +289,7 @@ function showJoinError(text) {
   show('scr-connect');
   $('connect-code').textContent = app.joinCode || '';
   $('connect-icon').textContent = '⚠️';
-  $('connect-title').textContent = 'לא הצלחנו להתחבר';
+  $('connect-title').textContent = t('conn.failTitle');
   $('connect-spinner').hidden = true;
   $('connect-status').textContent = '';
   $('connect-error').textContent = text;
@@ -287,7 +300,7 @@ function showJoinError(text) {
 $('btn-connect-retry').onclick = () => { if (app.joinCode) doJoin(app.joinCode); };
 $('btn-connect-scan').onclick = () => {
   show('scr-join');
-  $('join-status').textContent = Camera.stream ? 'מחפש קוד…' : 'אין מצלמה – הקלד את הקוד';
+  $('join-status').textContent = Camera.stream ? t('join.searching') : t('join.noCam');
   startScan();
 };
 
@@ -299,13 +312,12 @@ function goCalibrate() {
   app.manualDist = false;
   const solo = app.mode === 'solo';
   $('btn-ready').disabled = false;
-  $('calib-partner').textContent = solo ? '' : (app.partnerReady ? 'השותף מוכן ✔' : 'ממתין שהשותף יהיה מוכן…');
-  $('calib-title').innerHTML = solo
-    ? '<b>עמוד במקום פתוח וכוון את הטלפון קדימה – שם יעמוד קיר וירטואלי</b>'
-    : '<b>עמדו במרחק של 2–3 מטרים וכוונו את המצלמה אחד לשני</b>';
-  $('calib-hint').textContent = solo ? 'בחר את המרחק מהקיר' : 'מרכזו את השותף בכוונת';
-  $('btn-ready').textContent = solo ? 'התחל משחק' : 'אני מוכן – כיילתי';
-  $('calib-dist').textContent = solo ? $('calib-slider').value + " מ'" : '—';
+  $('calib-partner').textContent = solo ? '' : t(app.partnerReady ? 'calib.partnerReady' : 'calib.waitPartner');
+  $('calib-title').textContent = t(solo ? 'calib.titleSolo' : 'calib.titleDuo');
+  $('calib-hint').textContent = t(solo ? 'calib.hintSolo' : 'calib.hintDuo');
+  $('btn-ready').textContent = t(solo ? 'calib.readySolo' : 'calib.readyDuo');
+  $('calib-dist').textContent = solo ? meters($('calib-slider').value) : '—';
+  $('calib-slider-val').textContent = meters($('calib-slider').value);
   if (!solo && Camera.stream) runDetection();
   showSensorReadout();
 }
@@ -316,7 +328,7 @@ function showSensorReadout() {
     if (!$('scr-calib').classList.contains('active')) return;
     const a = Sensors.aim();
     $('calib-sensor').textContent =
-      `כיוון ${a.yaw.toFixed(0)}° (ימינה = עולה) · הטיה ${(a.roll || 0).toFixed(0)}° · מקור: ${Sensors.source()}`;
+      t('calib.sensor', { yaw: a.yaw.toFixed(0), roll: (a.roll || 0).toFixed(0), src: t('src.' + Sensors.source()) });
     setTimeout(tick, 200);
   };
   tick();
@@ -324,10 +336,10 @@ function showSensorReadout() {
 
 $('calib-slider').oninput = () => {
   const v = parseFloat($('calib-slider').value);
-  $('calib-slider-val').textContent = v.toFixed(1) + " מ'";
+  $('calib-slider-val').textContent = meters(v);
   app.manualDist = true;
   app.myDist = v;
-  $('calib-dist').textContent = v.toFixed(1) + " מ' (ידני)";
+  $('calib-dist').textContent = meters(v) + ' ' + t('calib.manualTag');
 };
 
 function stopCalibration() {
@@ -337,10 +349,10 @@ function stopCalibration() {
 async function runDetection() {
   stopCalibration();
   const samples = [];
-  $('calib-hint').textContent = 'טוען מודל זיהוי…';
+  $('calib-hint').textContent = t('calib.loading');
   try { await Vision.load(); } catch (e) {
     console.error(e);
-    $('calib-hint').textContent = 'זיהוי אוטומטי לא זמין – קבע מרחק ידנית';
+    $('calib-hint').textContent = t('calib.noModel');
     return;
   }
   const step = async () => {
@@ -355,18 +367,16 @@ async function runDetection() {
         const med = [...samples].sort((a, b) => a - b)[Math.floor(samples.length / 2)];
         if (!app.manualDist) {
           app.myDist = med;
-          $('calib-dist').textContent = med.toFixed(1) + " מ'";
+          $('calib-dist').textContent = meters(med);
           $('calib-slider').value = med.toFixed(1);
-          $('calib-slider-val').textContent = med.toFixed(1) + " מ'";
+          $('calib-slider-val').textContent = meters(med);
         }
         const cx = person.bbox[0] + person.bbox[2] / 2;
         const off = Math.abs(cx / video.videoWidth - 0.5);
         $('calib-hint').textContent =
-          med < 1.6 ? 'קרובים מדי – התרחקו קצת' :
-          med > 3.8 ? 'רחוקים מדי – התקרבו קצת' :
-          off > 0.15 ? 'השותף זוהה – מרכזו אותו בכוונת' : 'מעולה! השותף זוהה במרכז ✔';
+          t(med < 1.6 ? 'calib.tooClose' : med > 3.8 ? 'calib.tooFar' : off > 0.15 ? 'calib.offCenter' : 'calib.good');
       } else {
-        $('calib-hint').textContent = 'מחפש את השותף…';
+        $('calib-hint').textContent = t('calib.searching');
       }
     }
     app.calibLoop = setTimeout(step, 250);
@@ -395,7 +405,7 @@ $('btn-ready').onclick = () => {
     return;
   }
   $('btn-ready').disabled = true;
-  $('calib-partner').textContent = app.partnerReady ? 'מתחילים…' : 'ממתין שהשותף יהיה מוכן…';
+  $('calib-partner').textContent = t(app.partnerReady ? 'calib.starting' : 'calib.waitPartner');
   app.net.send({ t: 'ready', dist: app.myDist });
   maybeStart();
 };
@@ -434,18 +444,14 @@ function startGame(S, dist, settings) {
 function showOver({ S, winner, me, solo }, dist) {
   if (solo) {
     $('over-icon').textContent = '🧱';
-    $('over-title').textContent = 'נגמרו הכדורים!';
-    $('over-stats').innerHTML =
-      `הרצף הארוך ביותר מול הקיר: <b>${S.best}</b> חבטות<br>` +
-      `סך החבטות: <b>${S.hits[me]}</b> · מרחק מהקיר: <b>${dist.toFixed(1)} מ'</b>` +
-      (S.dribbleBest ? `<br>שיא כדרור: <b>${S.dribbleBest}</b>` : '');
+    $('over-title').textContent = t('over.solo');
+    $('over-stats').innerHTML = t('over.wallStats', { best: S.best, hits: S.hits[me], dist: meters(dist) }) +
+      (S.dribbleBest ? t('over.dribble', { n: S.dribbleBest }) : '');
   } else {
     const won = winner === me;
     $('over-icon').textContent = won ? '🏆' : '🏓';
-    $('over-title').textContent = won ? 'ניצחת!' : 'השותף ניצח';
-    $('over-stats').innerHTML =
-      `הרצף הארוך ביותר: <b>${S.best}</b> חבטות<br>` +
-      `החבטות שלך: <b>${S.hits[me]}</b> · מרחק: <b>${dist.toFixed(1)} מ'</b>`;
+    $('over-title').textContent = t(won ? 'over.won' : 'over.partnerWon');
+    $('over-stats').innerHTML = t('over.duoStats', { best: S.best, hits: S.hits[me], dist: meters(dist) });
   }
   const canRestart = app.mode !== 'guest';
   $('btn-rematch').hidden = !canRestart;
