@@ -17,6 +17,8 @@
   <!-- כל הטקסטים מתורגמים לפי data-i18n (ראו js/strings.js). הטקסט כאן הוא האנגלי, כברירת מחדל.
        ?v=dev בכתובות הקבצים מוחלף בפרסום במזהה הגרסה, כדי שהדפדפן לא ישתמש בעותק ישן מהמטמון. -->
   <video id="cam" playsinline muted autoplay></video>
+  <!-- שכבת הממשק: מסובבת בחזרה אם המסך הסתובב, כדי שתישאר לאורך (js/view.js) -->
+  <div id="ui">
   <canvas id="overlay"></canvas>
 
   <!-- מסך פתיחה -->
@@ -65,6 +67,7 @@
       </label>
     </details>
     <p class="hint" data-i18n="home.hint">Camera and motion sensor access is required.</p>
+    <p class="version" id="app-version"></p>
   </section>
 
   <!-- הוזמנת דרך קישור -->
@@ -83,6 +86,7 @@
     <div id="qr" class="qr"></div>
     <p><span data-i18n="host.manual">Manual code:</span> <b id="host-code" class="code"></b></p>
     <p id="host-status" class="status" data-i18n="host.connecting">Connecting to server…</p>
+    <p id="host-details" class="details" hidden></p>
     <button class="link back" data-i18n="cancel">Cancel</button>
   </section>
 
@@ -107,6 +111,7 @@
     <div id="connect-spinner" class="spinner"></div>
     <p id="connect-status" class="status"></p>
     <p id="connect-error" class="error" hidden></p>
+    <p id="connect-details" class="details" hidden></p>
     <div id="connect-actions" class="col" hidden>
       <button id="btn-connect-retry" class="big primary" data-i18n="conn.retry">Try again</button>
       <button id="btn-connect-scan" data-i18n="conn.scanOther">Scan another code</button>
@@ -158,6 +163,7 @@
   </section>
 
   <div id="toast" class="toast"></div>
+  </div>
 
   <script type="module" src="js/main.js?v=dev"></script>
 </body>

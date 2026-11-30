@@ -43,7 +43,7 @@ export const Camera = {
 
   // כמה פיקסלי מסך מייצגת מעלה אחת – כדי שהכדור הווירטואלי "יישב" על התמונה האמיתית
   pxPerDeg(sw, sh) {
-    if (!this.ready()) return sw / 50;
+    if (!this.ready()) return Math.min(sw, sh) / 50;   // בלי מצלמה: לפי הצלע הקצרה (רוחב המסך לאורך)
     const { s } = this.coverTransform(sw, sh);
     return this.focalPx() * s * Math.PI / 180;
   },

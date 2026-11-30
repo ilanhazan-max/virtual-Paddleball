@@ -7,11 +7,39 @@ const ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
 // אפשרות לשרת PeerJS עצמאי: ‎?peer=host:port  (ברירת מחדל: השרת הציבורי של PeerJS)
 const PEER_PARAM = new URLSearchParams(location.search).get('peer');
 export const peerParam = PEER_PARAM;
+// שרתי STUN (גילוי הכתובת החיצונית) ושרת הממסר (TURN) של PeerJS, למקרה שאין דרך ישירה
+const ICE = {
+  iceServers: [
+    { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302', 'stun:stun2.l.google.com:19302'] },
+    { urls: 'stun:stun.cloudflare.com:3478' },
+    { urls: ['turn:eu-0.turn.peerjs.com:3478', 'turn:us-0.turn.peerjs.com:3478'], username: 'peerjs', credential: 'peerjsp' },
+  ],
+  sdpSemantics: 'unified-plan',
+};
+
 function peerOptions() {
-  if (!PEER_PARAM) return { debug: 1 };
+  if (!PEER_PARAM) return { debug: 1, config: ICE };
   const [host, port] = PEER_PARAM.split(':');
   const secure = location.protocol === 'https:';
-  return { host, port: Number(port) || (secure ? 443 : 80), path: '/', secure, debug: 1 };
+  return { host, port: Number(port) || (secure ? 443 : 80), path: '/', secure, debug: 1, config: ICE };
+}
+
+// סיכום טכני של מצב החיבור, לאבחון: מצב ICE וסוגי הנתיבים שנמצאו
+// (host = רשת מקומית, srflx = דרך האינטרנט, relay = דרך שרת ממסר)
+export async function iceSummary(conn) {
+  const pc = conn && conn.peerConnection;
+  if (!pc) return 'no-pc';
+  const local = new Set(), remote = new Set();
+  let pair = '';
+  try {
+    const stats = await pc.getStats();
+    stats.forEach((r) => {
+      if (r.type === 'local-candidate') local.add(r.candidateType);
+      if (r.type === 'remote-candidate') remote.add(r.candidateType);
+      if (r.type === 'candidate-pair' && (r.nominated || r.selected)) pair = r.state;
+    });
+  } catch { /* */ }
+  return `ice=${pc.iceConnectionState} gather=${pc.iceGatheringState} local=${[...local].join('+') || '-'} remote=${[...remote].join('+') || '-'}${pair ? ' pair=' + pair : ''}`;
 }
 
 export function makeCode() {
@@ -64,6 +92,11 @@ export class Net {
         if (this.conn) this._drop(this.conn);
         this.onStatus(t('s.partnerConnecting'));
         this._bind(conn);
+        conn.on('iceStateChanged', async (st) => {
+          if (st === 'failed' && this.conn === conn && !this.connected) {
+            this.onStatus(t('s.hostLinkFailed'), await iceSummary(conn));
+          }
+        });
       });
       peer.on('error', (e) => {
         if (e.type === 'unavailable-id' && attempt < 3) {
@@ -100,21 +133,31 @@ export class Net {
 
   _joinOnce(code, i) {
     return new Promise((resolve, reject) => {
+      let stage = 'server', conn = null, done = false;
+      // כישלון: מצרפים לשגיאה את השלב ואת מצב החיבור, כדי שיופיעו במסך השגיאה
+      const fail = async (e) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        e.diag = `try=${i + 1} stage=${stage} err=${e.type || e.message}` + (conn ? ' ' + await iceSummary(conn) : '');
+        reject(e);
+      };
       this.onStatus(t(i ? 's.retrying' : 's.server'));
       const peer = new Peer(peerOptions());
       this.peer = peer;
-      let timer = setTimeout(() => reject(new Error('timeout')), 15000);
-      peer.on('error', (e) => { clearTimeout(timer); reject(e); });
+      let timer = setTimeout(() => fail(new Error('timeout')), 15000);
+      peer.on('error', (e) => fail(e));
       peer.on('open', () => {
+        stage = 'find';
         this.onStatus(t('s.finding', { code }));
-        const conn = peer.connect(PREFIX + code, { reliable: true });
+        conn = peer.connect(PREFIX + code, { reliable: true });
         clearTimeout(timer);
-        timer = setTimeout(() => reject(new Error('timeout')), 15000);
+        timer = setTimeout(() => fail(new Error('timeout')), 15000);
         conn.on('iceStateChanged', (st) => {
-          if (st === 'checking') this.onStatus(t('s.direct'));
-          if (st === 'failed') { clearTimeout(timer); reject(new Error('timeout')); }
+          if (st === 'checking') { stage = 'direct'; this.onStatus(t('s.direct')); }
+          if (st === 'failed') fail(new Error('timeout'));
         });
-        this._bind(conn, () => { clearTimeout(timer); resolve(); });
+        this._bind(conn, () => { if (done) return; done = true; clearTimeout(timer); resolve(); });
       });
     });
   }

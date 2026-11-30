@@ -3,6 +3,7 @@ import { Sensors, wrap180 } from './sensors.js?v=dev';
 import { Camera, Vision } from './vision.js?v=dev';
 import { Sfx, vibrate } from './sfx.js?v=dev';
 import { t } from './i18n.js?v=dev';
+import { View } from './view.js?v=dev';
 
 const D2R = Math.PI / 180, R2D = 180 / Math.PI;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -138,7 +139,7 @@ export class Game {
 
   resize() {
     const dpr = window.devicePixelRatio || 1;
-    this.W = innerWidth; this.H = innerHeight;
+    this.W = View.w(); this.H = View.h();   // שכבת הממשק – תמיד לאורך
     this.canvas.width = this.W * dpr; this.canvas.height = this.H * dpr;
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
@@ -348,12 +349,13 @@ export class Game {
       const person = await Vision.detectPerson(Camera.video);
       if (person && person.score > 0.6) {
         const { W, H } = this;
-        const { s, ox, oy } = Camera.coverTransform(W, H);
+        const { s, ox, oy } = Camera.coverTransform(innerWidth, innerHeight);   // הווידאו ממלא את המסך האמיתי
         const [x, y, w, h] = person.bbox;
-        const X = (x + w / 2) * s + ox - W / 2, Y = (y + h * 0.4) * s + oy - H / 2;
+        const c = View.fromViewport((x + w / 2) * s + ox, (y + h * 0.4) * s + oy);
+        const X = c.x - W / 2, Y = c.y - H / 2;
         const r = (aim.roll || 0) * D2R;
         const dx = X * Math.cos(r) - Y * Math.sin(r);          // ביטול הסיבוב של התמונה בהטיה
-        const partnerYaw = aim.yaw + dx / Camera.pxPerDeg(W, H);
+        const partnerYaw = aim.yaw + dx / Camera.pxPerDeg(innerWidth, innerHeight);
         if (Math.abs(partnerYaw) < 30) {
           Sensors.nudge(partnerYaw * 0.3);
           this.anchorErr = partnerYaw;
@@ -523,7 +525,7 @@ export class Game {
     const { ctx, W, H } = this;
     ctx.clearRect(0, 0, W, H);
     const aim = Sensors.aim();
-    const ppd = Camera.pxPerDeg(W, H);
+    const ppd = Camera.pxPerDeg(innerWidth, innerHeight);   // קנה המידה של הווידאו על המסך האמיתי
     const proj = projector(aim, W, H, ppd);
     const rp = racketPoint(aim);
     const radius = (d) => Math.max(3, Math.atan(BALL_R / d) * R2D * ppd);
