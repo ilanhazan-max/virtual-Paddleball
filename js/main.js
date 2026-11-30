@@ -1,6 +1,6 @@
 import { Sensors } from './sensors.js';
 import { Camera, Vision } from './vision.js';
-import { Net, parseCode, peerParam } from './net.js';
+import { Net, parseCode, peerParam, describeError } from './net.js';
 import { Game } from './game.js';
 import { Sfx } from './sfx.js';
 
@@ -88,8 +88,26 @@ function setupNet(net) {
   app.net = net;
   net.onMessage = (m) => route(m);
   net.onClose = () => {
-    toast('החיבור לשחקן השני נותק');
-    goHome();
+    if (app.game) {                       // באמצע משחק – חוזרים למסך הראשי
+      toast('החיבור לשחקן השני נותק');
+      goHome();
+      return;
+    }
+    // לפני תחילת המשחק: לא מבטלים את המשחק שנוצר
+    stopCalibration();
+    clearOverlay();
+    app.ready = false; app.partnerReady = false; app.partnerDist = null;
+    if (app.mode === 'host') {
+      toast('השחקן השני התנתק – אפשר להתחבר שוב עם אותו קוד');
+      show('scr-host');
+      $('host-status').textContent = 'ממתין לשחקן השני…';
+    } else {
+      showJoinError('החיבור לשחקן הראשי נותק לפני תחילת המשחק.');
+    }
+  };
+  net.onStatus = (text) => {
+    if (app.mode === 'host') $('host-status').textContent = text;
+    else $('connect-status').textContent = text;
   };
 }
 
@@ -183,7 +201,6 @@ if (inviteCode) {
   $('btn-invite-join').onclick = async () => {
     await prepareDevice();
     app.mode = 'guest'; app.me = 'B';
-    show('scr-join');
     doJoin(inviteCode);
   };
 }
@@ -226,24 +243,53 @@ async function scanTick() {
   setTimeout(scanTick, 200);
 }
 
+// התחברות למשחק: מסך נפרד שמראה את השלבים, ובמקרה של כישלון – הסבר וכפתור "נסה שוב"
 async function doJoin(code) {
   app.scanning = false;
-  $('join-status').textContent = 'מתחבר למשחק ' + code + '…';
-  if (app.net) app.net.close();
+  app.joinCode = code;
+  show('scr-connect');
+  $('connect-code').textContent = code;
+  $('connect-icon').textContent = '🔗';
+  $('connect-title').textContent = 'מתחבר למשחק';
+  $('connect-spinner').hidden = false;
+  $('connect-error').hidden = true;
+  $('connect-actions').hidden = true;
+  $('connect-status').textContent = 'מתחבר…';
+  if (app.net) { app.net.onClose = () => {}; app.net.close(); }
   const net = new Net();
   setupNet(net);
   try {
     await net.join(code);
+    if (app.net !== net) return;          // המשתמש יצא בינתיים
     toast('מחובר!');
     goCalibrate();
   } catch (e) {
     console.error(e);
+    if (app.net !== net) return;
     app.net = null;
-    $('join-status').textContent = 'לא הצלחתי להתחבר. ודא שהקוד נכון ושהשחקן הראשי ממתין.';
-    show('scr-join');
-    startScan();
+    showJoinError(describeError(e));
   }
 }
+
+function showJoinError(text) {
+  if (app.net) { app.net.onClose = () => {}; app.net.close(); app.net = null; }
+  show('scr-connect');
+  $('connect-code').textContent = app.joinCode || '';
+  $('connect-icon').textContent = '⚠️';
+  $('connect-title').textContent = 'לא הצלחנו להתחבר';
+  $('connect-spinner').hidden = true;
+  $('connect-status').textContent = '';
+  $('connect-error').textContent = text;
+  $('connect-error').hidden = false;
+  $('connect-actions').hidden = false;
+}
+
+$('btn-connect-retry').onclick = () => { if (app.joinCode) doJoin(app.joinCode); };
+$('btn-connect-scan').onclick = () => {
+  show('scr-join');
+  $('join-status').textContent = Camera.stream ? 'מחפש קוד…' : 'אין מצלמה – הקלד את הקוד';
+  startScan();
+};
 
 // ---------- כיול: זיהוי השותף והערכת מרחק ----------
 function goCalibrate() {
