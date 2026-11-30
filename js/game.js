@@ -2,6 +2,7 @@
 import { Sensors, wrap180 } from './sensors.js';
 import { Camera, Vision } from './vision.js';
 import { Sfx, vibrate } from './sfx.js';
+import { t } from './i18n.js';
 
 const D2R = Math.PI / 180, R2D = 180 / Math.PI;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -73,14 +74,7 @@ const DRIB = {
   UP: -35,        // הרמת הטלפון מעל זה – יוצאים ממצב כדרור
 };
 
-const REASONS = {
-  miss: 'לא פגעת בכדור במיקומו',
-  late: 'הכדור עבר אותך',
-  early: 'חבטת מוקדם מדי',
-  out: 'החבטה יצאה מחוץ לתחום',
-  wall: 'הכדור פספס את הקיר',
-  net: 'הכדור נתקע ברשת',
-};
+// סיבות פסילה – הטקסט ב‑strings.js תחת r.* (לי) ו‑ro.* (לשותף)
 
 export class Game {
   static newState(settings, server) {
@@ -121,10 +115,10 @@ export class Game {
     this._loop = () => this.frame();
     requestAnimationFrame(this._loop);
 
-    hud.meName.textContent = 'אתה';
-    hud.oppName.textContent = solo ? 'קיר' : 'שותף';
+    hud.meName.textContent = t('hud.you');
+    hud.oppName.textContent = t(solo ? 'hud.wall' : 'hud.partner');
     const oppSub = hud.oppName.parentElement.querySelector('small');
-    if (oppSub) oppSub.textContent = solo ? '' : 'כדורים';
+    if (oppSub) oppSub.textContent = solo ? '' : t('hud.balls');
   }
 
   destroy() {
@@ -157,8 +151,8 @@ export class Game {
   begin(S) {
     this.S = S;
     this.updateHUD();
-    if (this.solo) this.say('משחק מול קיר', `יש לך ${S.balls[this.me]} כדורים`);
-    else this.say(S.server === this.me ? 'אתה מתחיל!' : 'השותף מתחיל', `לכל שחקן ${S.balls.A} כדורים`);
+    if (this.solo) this.say(t('g.wallGame'), t('g.youHave', { n: S.balls[this.me] }));
+    else this.say(t(S.server === this.me ? 'g.youStart' : 'g.partnerStarts'), t('g.eachHas', { n: S.balls.A }));
     this.later(() => this.enterServe(), 1800);
   }
 
@@ -167,11 +161,10 @@ export class Game {
     if (this.S.server === this.me) {
       this.phase = 'serve';
       Sfx.serve();
-      if (this.solo) this.say('תורך להגיש', 'כוון לקיר וחבוט · כוון את המצלמה לרצפה כדי לכדרר');
-      else this.say('תורך להגיש', 'כוון לשותף ובצע תנועת חבטה');
+      this.say(t('g.yourServe'), t(this.solo ? 'g.serveWall' : 'g.serveDuo'));
     } else {
       this.phase = 'waitServe';
-      this.say('השותף מגיש…', 'התכונן לקבל את הכדור');
+      this.say(t('g.partnerServing'), t('g.getReady'));
     }
   }
 
@@ -316,16 +309,13 @@ export class Game {
     if (this.ball && !this.ball.wild && !this.ball.net) this.ball = null;
     Sfx.fault();
     const mine = who === this.me;
-    const name = 'השותף';
-    const why = mine ? REASONS[reason] :
-      reason === 'out' ? 'החבטה שלו יצאה מהתחום' :
-      reason === 'net' ? 'החבטה שלו נתקעה ברשת' : 'הוא לא פגע בכדור';
-    this.say(mine ? 'פסילה!' : `${name} נפסל!`, why || '', true);
+    const why = mine ? t('r.' + reason) : t(reason === 'out' || reason === 'net' ? 'ro.' + reason : 'ro.miss');
+    this.say(t(mine ? 'g.fault' : 'g.partnerFault'), why, true);
     this.updateHUD();
     if (S.balls[who] <= 0) {
       this.later(() => this.finish(), 2400);
     } else {
-      this.later(() => { this.say('כדור חדש!', `נשארו ${S.balls[who]} כדורים ל${mine ? 'ך' : name}`); }, 1600);
+      this.later(() => { this.say(t('g.newBall'), t(mine ? 'g.ballsLeftYou' : 'g.ballsLeftPartner', { n: S.balls[who] })); }, 1600);
       this.later(() => this.enterServe(), 3000);
     }
   }
@@ -382,7 +372,7 @@ export class Game {
     this.ball = null;
     this.drib = { z: DRIB.H - 0.12, vz: -2.6, bx: 0, by: 0, vx: 0, vy: 0, count: 0 };
     Sfx.serve();
-    this.say('כדרור 🏀', 'חבוט כלפי מטה כשהכדור עולה אליך · הרם את הטלפון כדי לחזור');
+    this.say(t('g.dribble'), t('g.dribbleHint'));
     this.updateHUD();
   }
 
@@ -393,7 +383,7 @@ export class Game {
     const gap = DRIB.H - d.z;
     if (gap > DRIB.ZONE) return;                         // הכדור רחוק מהמחבט – תנועה מקרית
     if (Math.hypot(d.bx, d.by) > this.dribbleCatchR()) {
-      this.say('', 'פספסת – הכדור לא מתחת למחבט');
+      this.say('', t('g.dribbleMiss'));
       return;
     }
     // הכדור נדחף לרצפה; זווית הטלפון (הכיוון של גב הטלפון) קובעת לאן הוא יסטה
@@ -422,13 +412,13 @@ export class Game {
       d.vz = -d.vz * DRIB.E;
       d.vx *= 0.85; d.vy *= 0.85;
       Sfx.floor();
-      if (d.vz < DRIB.MIN_V) { this.dribbleEnd('הכדור נעצר'); return; }
+      if (d.vz < DRIB.MIN_V) { this.dribbleEnd(t('g.dribStopped')); return; }
     }
     if (d.z >= DRIB.H - 0.03 && d.vz > 0) {              // נגע במחבט בלי חבטה – נופל חלש
       d.z = DRIB.H - 0.03;
       d.vz = -d.vz * 0.5;
     }
-    if (Math.hypot(d.bx, d.by) > DRIB.LOST) this.dribbleEnd('הכדור ברח הצידה');
+    if (Math.hypot(d.bx, d.by) > DRIB.LOST) this.dribbleEnd(t('g.dribEscaped'));
   }
 
   dribbleEnd(why) {
@@ -436,7 +426,7 @@ export class Game {
     this.drib = null;
     this.phase = 'dribbleWait';
     Sfx.fault();
-    this.say(why, `${n} כדרורים · שיא ${this.dribBest}`, true);
+    this.say(why, t('g.dribCount', { n, best: this.dribBest }), true);
     this.later(() => {
       if (this.phase !== 'dribbleWait') return;
       if (Sensors.floorTilt().elev < DRIB.UP) this.enterDribble();
@@ -577,7 +567,7 @@ export class Game {
           ctx.save();
           ctx.font = 'bold 15px system-ui, sans-serif'; ctx.textAlign = 'center';
           ctx.fillStyle = '#fff'; ctx.shadowColor = '#000'; ctx.shadowBlur = 4;
-          ctx.fillText('מגיש', s.x, s.y - r - 14);
+          ctx.fillText(t('g.serving'), s.x, s.y - r - 14);
           ctx.restore();
         }
       } else this.drawArrow(s.x, s.y);
@@ -795,10 +785,10 @@ export class Game {
     this.hud.opp.textContent = this.solo ? '🧱' : S.balls[this.other];
     if (this.drib) {
       this.hud.rally.textContent = this.drib.count;
-      this.hud.best.textContent = 'שיא כדרור ' + this.dribBest;
+      this.hud.best.textContent = t('hud.dribBest', { n: this.dribBest });
     } else {
       this.hud.rally.textContent = S.rally;
-      this.hud.best.textContent = 'שיא ' + Math.max(S.best, S.rally);
+      this.hud.best.textContent = t('hud.best', { n: Math.max(S.best, S.rally) });
     }
   }
 }

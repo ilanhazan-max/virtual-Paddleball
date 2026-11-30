@@ -1,3 +1,5 @@
+import { t } from './i18n.js';
+
 // חיבור ישיר בין שני הטלפונים (WebRTC דרך PeerJS). קוד ה‑QR מכיל את מזהה המשחק.
 const PREFIX = 'vmatkot-';
 const ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
@@ -29,13 +31,25 @@ export function parseCode(text) {
   return m ? m[0] : null;
 }
 
+// הודעות שגיאה ברורות לפי סוג הבעיה
+export function describeError(e) {
+  const type = e && e.type;
+  if (type === 'peer-unavailable') return t('e.notFound');
+  if (type === 'network' || type === 'server-error' || type === 'socket-error' || type === 'socket-closed') return t('e.server');
+  if (type === 'browser-incompatible') return t('e.browser');
+  if (e && e.message === 'timeout') return t('e.timeout');
+  return t('e.generic', { code: type || (e && e.message) || '?' });
+}
+
 export class Net {
   constructor() {
     this.peer = null;
     this.conn = null;
+    this.connected = false;       // true רק אחרי שהחיבור הישיר נפתח בפועל
     this.onMessage = () => {};
     this.onOpen = () => {};
     this.onClose = () => {};
+    this.onStatus = () => {};     // עדכוני שלבים למסך
   }
 
   host(attempt = 0) {
@@ -45,28 +59,61 @@ export class Net {
       this.peer = peer;
       peer.on('open', () => resolve(code));
       peer.on('connection', (conn) => {
-        if (this.conn) { conn.close(); return; } // רק שותף אחד
+        // רק שותף אחד – אבל ניסיון קודם שלא נפתח (נתקע או נכשל) לא חוסם ניסיון חדש
+        if (this.connected) { conn.close(); return; }
+        if (this.conn) this._drop(this.conn);
+        this.onStatus(t('s.partnerConnecting'));
         this._bind(conn);
       });
       peer.on('error', (e) => {
         if (e.type === 'unavailable-id' && attempt < 3) {
           peer.destroy();
           this.host(attempt + 1).then(resolve, reject);
-        } else if (!this.conn) reject(e);
+        } else if (!peer.open) reject(e);
         else console.warn(e);
       });
-      peer.on('disconnected', () => { try { peer.reconnect(); } catch { /* */ } });
+      // השרת מתווך רק את ההתחברות; אם הקשר אליו נפל (למשל מסך כבוי) – מתחברים שוב
+      peer.on('disconnected', () => { try { if (!peer.destroyed) peer.reconnect(); } catch { /* */ } });
     });
   }
 
-  join(code) {
+  // ניסיון התחברות, עם ניסיון חוזר אוטומטי אם החיבור הישיר לא נפתח בזמן
+  async join(code, attempts = 2) {
+    let last;
+    for (let i = 0; i < attempts; i++) {
+      try {
+        await this._joinOnce(code, i);
+        return;
+      } catch (e) {
+        last = e;
+        this._reset();
+        if (e && e.type === 'peer-unavailable' && i === 0) {
+          // ייתכן שהשחקן הראשי רק עכשיו התחבר מחדש לשרת – מנסים שוב פעם אחת
+          await new Promise((r) => setTimeout(r, 1500));
+          continue;
+        }
+        if (!(e && e.message === 'timeout')) break;
+      }
+    }
+    throw last;
+  }
+
+  _joinOnce(code, i) {
     return new Promise((resolve, reject) => {
+      this.onStatus(t(i ? 's.retrying' : 's.server'));
       const peer = new Peer(peerOptions());
       this.peer = peer;
-      const timer = setTimeout(() => reject(new Error('timeout')), 20000);
+      let timer = setTimeout(() => reject(new Error('timeout')), 15000);
       peer.on('error', (e) => { clearTimeout(timer); reject(e); });
       peer.on('open', () => {
+        this.onStatus(t('s.finding', { code }));
         const conn = peer.connect(PREFIX + code, { reliable: true });
+        clearTimeout(timer);
+        timer = setTimeout(() => reject(new Error('timeout')), 15000);
+        conn.on('iceStateChanged', (st) => {
+          if (st === 'checking') this.onStatus(t('s.direct'));
+          if (st === 'failed') { clearTimeout(timer); reject(new Error('timeout')); }
+        });
         this._bind(conn, () => { clearTimeout(timer); resolve(); });
       });
     });
@@ -74,10 +121,30 @@ export class Net {
 
   _bind(conn, cb) {
     this.conn = conn;
-    conn.on('open', () => { this.onOpen(); if (cb) cb(); });
-    conn.on('data', (d) => this.onMessage(d));
-    conn.on('close', () => this.onClose());
+    conn.on('open', () => {
+      if (this.conn !== conn) return;
+      this.connected = true;
+      this.onOpen();
+      if (cb) cb();
+    });
+    conn.on('data', (d) => { if (this.conn === conn) this.onMessage(d); });
+    conn.on('close', () => {
+      // ניתוק נחשב רק אם החיבור הזה באמת נפתח והוא החיבור הפעיל
+      if (this.conn === conn && this.connected) { this.connected = false; this.onClose(); }
+      else if (this.conn === conn) this.conn = null;
+    });
     conn.on('error', (e) => console.warn('conn', e));
+  }
+
+  _drop(conn) {
+    if (this.conn === conn) this.conn = null;
+    try { conn.close(); } catch { /* */ }
+  }
+
+  _reset() {
+    try { if (this.conn) this.conn.close(); } catch { /* */ }
+    try { if (this.peer) this.peer.destroy(); } catch { /* */ }
+    this.conn = null; this.peer = null; this.connected = false;
   }
 
   send(msg) {
@@ -85,8 +152,7 @@ export class Net {
   }
 
   close() {
-    try { if (this.conn) this.conn.close(); } catch { /* */ }
-    try { if (this.peer) this.peer.destroy(); } catch { /* */ }
-    this.conn = null; this.peer = null;
+    this.connected = false;
+    this._reset();
   }
 }

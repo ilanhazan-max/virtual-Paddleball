@@ -139,10 +139,11 @@ export const Sensors = {
   nudge(deg) { this.refHeading = wrap180(this.refHeading + deg); },
 
   source() {
-    if (this.absolute) return 'מצפן';
-    if (this.compass) return 'ג׳ירו + מצפן';
-    if (this.hasOrientation) return 'ג׳ירו (עלול להיסחף)';
-    return 'עכבר';
+    // מחזיר מפתח; התרגום ב‑strings.js תחת src.*
+    if (this.absolute) return 'abs';
+    if (this.compass) return 'gyroCompass';
+    if (this.hasOrientation) return 'gyro';
+    return 'mouse';
   },
 
   calibrate() {

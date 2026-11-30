@@ -43,7 +43,7 @@ button:disabled { opacity: .45; }
 input, select { font: inherit; border-radius: 10px; border: 0; padding: 10px; }
 input[type=range] { width: 100%; padding: 0; }
 
-.settings { width: min(360px, 100%); background: #00000033; border-radius: 14px; padding: 10px 14px; text-align: right; }
+.settings { width: min(360px, 100%); background: #00000033; border-radius: 14px; padding: 10px 14px; text-align: start; }
 .settings summary { cursor: pointer; font-weight: 600; }
 .settings label { display: block; margin: 12px 0; }
 .settings input[type=number], .settings select { width: 100%; margin-top: 4px; }
@@ -52,6 +52,9 @@ input[type=range] { width: 100%; padding: 0; }
 .qr img { width: 100%; height: auto; image-rendering: pixelated; }
 .code { font-family: ui-monospace, monospace; font-size: 1.6rem; letter-spacing: 4px; direction: ltr; display: inline-block; }
 .status { min-height: 1.3em; color: #ffe08a; margin: 4px 0; }
+.error { color: #ffb3b3; background: #00000040; border-radius: 12px; padding: 10px 14px; max-width: 360px; }
+.spinner { width: 44px; height: 44px; border: 4px solid #ffffff40; border-top-color: #ffd23f; border-radius: 50%; animation: spin 0.9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
 
 .panel { background: #000000a0; backdrop-filter: blur(6px); border-radius: 16px; padding: 12px 14px; width: min(420px, 100%); }
 .panel p { margin: 6px 0; }
@@ -83,7 +86,7 @@ input[type=range] { width: 100%; padding: 0; }
 .msg.flash { animation: pop .35s ease-out; }
 @keyframes pop { from { transform: scale(1.5); opacity: .2; } to { transform: scale(1); opacity: 1; } }
 .recenter { position: fixed; bottom: max(14px, env(safe-area-inset-bottom)); right: 14px; font-size: 1.3rem; text-decoration: none; background: #00000080; border-radius: 50%; width: 42px; height: 42px; padding: 0; }
-.sensor-line { font-size: .8rem; opacity: .8; direction: rtl; margin: 2px 0; }
+.sensor-line { font-size: .8rem; opacity: .8; margin: 2px 0; }
 .quit { position: fixed; bottom: max(14px, env(safe-area-inset-bottom)); left: 14px; font-size: 1.3rem; text-decoration: none; background: #00000080; border-radius: 50%; width: 42px; height: 42px; padding: 0; }
 
 .toast {
