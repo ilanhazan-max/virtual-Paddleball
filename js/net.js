@@ -1,4 +1,4 @@
-import { t } from './i18n.js';
+import { t } from './i18n.js?v=dev';
 
 // חיבור ישיר בין שני הטלפונים (WebRTC דרך PeerJS). קוד ה‑QR מכיל את מזהה המשחק.
 const PREFIX = 'vmatkot-';

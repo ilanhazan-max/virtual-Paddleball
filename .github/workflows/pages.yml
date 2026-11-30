@@ -23,6 +23,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
+      # מזהה גרסה בכתובות הקבצים, כדי שהדפדפן יטען את הקבצים החדשים ולא עותק ישן מהמטמון
+      - name: Stamp asset version
+        run: |
+          VER="${GITHUB_SHA::8}"
+          sed -i "s/?v=dev/?v=${VER}/g" index.html js/*.js
+          grep -c "?v=${VER}" index.html js/*.js
       - uses: actions/upload-pages-artifact@v3
         with:
           path: .

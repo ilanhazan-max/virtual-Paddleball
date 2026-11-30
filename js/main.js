@@ -1,9 +1,9 @@
-import { Sensors } from './sensors.js';
-import { Camera, Vision } from './vision.js';
-import { Net, parseCode, peerParam, describeError } from './net.js';
-import { Game } from './game.js';
-import { Sfx } from './sfx.js';
-import { t, setLang, getLang, applyToPage, LANGS } from './i18n.js';
+import { Sensors } from './sensors.js?v=dev';
+import { Camera, Vision } from './vision.js?v=dev';
+import { Net, parseCode, peerParam, describeError } from './net.js?v=dev';
+import { Game } from './game.js?v=dev';
+import { Sfx } from './sfx.js?v=dev';
+import { t, setLang, getLang, applyToPage, LANGS } from './i18n.js?v=dev';
 
 const $ = (id) => document.getElementById(id);
 const video = $('cam');
@@ -54,7 +54,9 @@ const meters = (v) => t('meters', { v: Number(v).toFixed(1) });
 
 // ---------- שפה ----------
 const langSel = $('set-lang');
+// הרשימה כתובה ב‑HTML; משלימים רק שפה שחסרה בה
 Object.entries(LANGS).forEach(([code, { name }]) => {
+  if ([...langSel.options].some((o) => o.value === code)) return;
   const o = document.createElement('option');
   o.value = code; o.textContent = name;
   langSel.appendChild(o);
