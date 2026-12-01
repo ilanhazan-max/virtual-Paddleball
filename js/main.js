@@ -77,16 +77,22 @@ function clearOverlay() {
 }
 
 // הרשאות: חייבות להתבקש בלחיצה של המשתמש (במיוחד ב‑iPhone)
+// הרשאות למצלמה ולחיישנים. בזמן ההמתנה מוצגת הודעה – כדי שהמסך לא ייראה קפוא בזמן שחלון ההרשאה פתוח.
+// המעבר למסך מלא ונעילת המסך לאורך נעשים רק אחר כך (בלחיצה על "אני מוכן"), כדי שלא יסתירו את חלון ההרשאה.
 async function prepareDevice() {
-  const locking = View.lock();          // מסך מלא + נעילה לאורך (חייב להתחיל בתוך הלחיצה)
   Sfx.init();
-  const ok = await Sensors.requestPermission();
-  Sensors.start();
-  if (!ok) toast(t('toast.noSensors'));
-  const cam = await Camera.start(video);
-  if (!cam) toast(t('toast.noCamera'));
+  const wait = setTimeout(() => { $('perm').hidden = false; }, 300);   // רק אם ההרשאה לוקחת זמן
+  try {
+    const ok = await Sensors.requestPermission();
+    Sensors.start();
+    if (!ok) toast(t('toast.noSensors'));
+    const cam = await Camera.start(video);
+    if (!cam) toast(t('toast.noCamera'));
+  } finally {
+    clearTimeout(wait);
+    $('perm').hidden = true;
+  }
   try { if ('wakeLock' in navigator) app.wakeLock = await navigator.wakeLock.request('screen'); } catch { /* */ }
-  await locking;
 }
 
 function resetSession() {
@@ -445,6 +451,7 @@ function drawHeadArrow(ctx, x, tipY) {
 }
 
 $('btn-ready').onclick = () => {
+  View.lock();                   // מסך מלא + נעילה לאורך לזמן המשחק (ההרשאות כבר אושרו)
   Sfx.init();
   Sensors.calibrate();           // הכיוון הנוכחי = הכיוון אל השותף
   stopCalibration();
@@ -509,6 +516,7 @@ function showOver({ S, winner, me, solo }, dist) {
   $('over-wait').hidden = canRestart;
   show('scr-over');
   $('btn-rematch').onclick = () => {
+    View.lock();
     const S2 = Game.newState(app.settings, app.mode === 'solo' ? 'A' : (Math.random() < 0.5 ? 'A' : 'B'));
     if (app.net) app.net.send({ t: 'rematch', S: S2, dist, settings: app.settings });
     startGame(S2, dist, app.settings);
