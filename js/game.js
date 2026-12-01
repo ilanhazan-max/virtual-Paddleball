@@ -346,7 +346,11 @@ export class Game {
     this._detecting = true;
     try {
       const aim = Sensors.aim();
-      const person = await Vision.detectPerson(Camera.video);
+      // מחפשים את האדם שנמצא בכיוון שבו השותף אמור להיות (כיוון 0) – לא סתם את הגדול ביותר בתמונה
+      const exp = projector(aim, this.W, this.H, Camera.pxPerDeg(innerWidth, innerHeight))(0, 0);
+      const ev = View.toViewport(exp.x, exp.y);
+      const person = await Vision.detectPerson(Camera.video, Camera.toVideo(ev.x, ev.y), this._partnerBox);
+      if (person) this._partnerBox = person.bbox;
       if (person && person.score > 0.6) {
         const { W, H } = this;
         const { s, ox, oy } = Camera.coverTransform(innerWidth, innerHeight);   // הווידאו ממלא את המסך האמיתי

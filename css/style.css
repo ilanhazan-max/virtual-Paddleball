@@ -91,6 +91,11 @@ input[type=range] { width: 100%; padding: 0; }
 .sensor-line { font-size: .8rem; opacity: .8; margin: 2px 0; }
 .quit { position: fixed; bottom: max(14px, env(safe-area-inset-bottom)); left: 14px; font-size: 1.3rem; text-decoration: none; background: #00000080; border-radius: 50%; width: 42px; height: 42px; padding: 0; }
 
+.perm {
+  position: fixed; inset: 0; z-index: 9; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 16px; padding: 24px; text-align: center; background: #051c2bf2; font-size: 1.15rem;
+}
+.perm[hidden] { display: none; }
 .toast {
   position: fixed; left: 50%; bottom: 30px; transform: translateX(-50%); z-index: 10;
   background: #000000d0; padding: 10px 16px; border-radius: 12px; opacity: 0; transition: opacity .3s; pointer-events: none;

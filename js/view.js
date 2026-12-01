@@ -54,6 +54,15 @@ export const View = {
     return { x, y };
   },
 
+  // ההפך: נקודה בשכבת הממשק -> נקודה במסך האמיתי
+  toViewport(x, y) {
+    const W = innerWidth, H = innerHeight;
+    if (this.angle === 90) return { x: y, y: H - x };
+    if (this.angle === 270) return { x: W - y, y: x };
+    if (this.angle === 180) return { x: W - x, y: H - y };
+    return { x, y };
+  },
+
   // מסך מלא ונעילה לאורך – חייב לקרות בתוך לחיצה של המשתמש
   async lock() {
     try {

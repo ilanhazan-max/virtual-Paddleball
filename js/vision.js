@@ -41,6 +41,10 @@ export const Camera = {
     return { s, ox: (sw - v.videoWidth * s) / 2, oy: (sh - v.videoHeight * s) / 2 };
   },
 
+  // הווידאו ממלא את המסך האמיתי (object-fit: cover). המרה בין נקודה בווידאו לנקודה במסך האמיתי:
+  toViewport(x, y) { const { s, ox, oy } = this.coverTransform(innerWidth, innerHeight); return { x: x * s + ox, y: y * s + oy }; },
+  toVideo(x, y) { const { s, ox, oy } = this.coverTransform(innerWidth, innerHeight); return { x: (x - ox) / s, y: (y - oy) / s }; },
+
   // כמה פיקסלי מסך מייצגת מעלה אחת – כדי שהכדור הווירטואלי "יישב" על התמונה האמיתית
   pxPerDeg(sw, sh) {
     if (!this.ready()) return Math.min(sw, sh) / 50;   // בלי מצלמה: לפי הצלע הקצרה (רוחב המסך לאורך)
@@ -48,6 +52,14 @@ export const Camera = {
     return this.focalPx() * s * Math.PI / 180;
   },
 };
+
+function iou(a, b) {
+  const x1 = Math.max(a[0], b[0]), y1 = Math.max(a[1], b[1]);
+  const x2 = Math.min(a[0] + a[2], b[0] + b[2]), y2 = Math.min(a[1] + a[3], b[1] + b[3]);
+  const inter = Math.max(0, x2 - x1) * Math.max(0, y2 - y1);
+  const uni = a[2] * a[3] + b[2] * b[3] - inter;
+  return uni > 0 ? inter / uni : 0;
+}
 
 function loadScript(src) {
   return new Promise((res, rej) => {
@@ -74,12 +86,34 @@ export const Vision = {
     return this._loading;
   },
 
-  async detectPerson(video) {
-    if (!this.model) return null;
-    const preds = await this.model.detect(video, 6, 0.45);
-    const people = preds.filter((p) => p.class === 'person')
-      .sort((a, b) => b.bbox[2] * b.bbox[3] - a.bbox[2] * a.bbox[3]);
-    return people[0] || null;
+  async detectPeople(video) {
+    if (!this.model) return [];
+    const preds = await this.model.detect(video, 8, 0.45);
+    return preds.filter((p) => p.class === 'person');
+  },
+
+  // בחירת השחקן השני מבין כל האנשים בתמונה:
+  // עדיפות למי שהנקודה `target` (בקואורדינטות הווידאו – הצלב, או הכיוון הצפוי של השותף) נמצאת עליו,
+  // אחר כך למי שקרוב אליה, ו"דביקות" למי שנבחר בפעם הקודמת (prev) – כדי שלא יקפוץ לאדם אחר.
+  pickTarget(people, video, target, prev) {
+    let best = null, bestCost = Infinity;
+    for (const p of people) {
+      const [x, y, w, h] = p.bbox;
+      let cost = Math.abs(x + w / 2 - target.x) / video.videoWidth;       // מרחק אופקי מהנקודה
+      if (target.x >= x && target.x <= x + w) cost -= 0.5;               // הנקודה על האדם
+      if (target.y >= y && target.y <= y + h) cost -= 0.1;
+      if (prev) cost -= 0.4 * iou(prev, p.bbox);                          // אותו אדם כמו קודם
+      cost -= 0.1 * p.score;
+      if (cost < bestCost) { bestCost = cost; best = p; }
+    }
+    return best;
+  },
+
+  // ברירת מחדל: מי שעל מרכז התמונה
+  async detectPerson(video, target = null, prev = null) {
+    const people = await this.detectPeople(video);
+    if (!people.length) return null;
+    return this.pickTarget(people, video, target || { x: video.videoWidth / 2, y: video.videoHeight / 2 }, prev);
   },
 
   // מרחק ≈ גובה אמיתי × מוקד / גובה בפיקסלים
