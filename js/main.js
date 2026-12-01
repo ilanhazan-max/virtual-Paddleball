@@ -369,12 +369,19 @@ async function runDetection() {
     $('calib-hint').textContent = t('calib.noModel');
     return;
   }
+  let prevBox = null, misses = 0;
+  if (!marker.raf) markerLoop();
   const step = async () => {
     if (!$('scr-calib').classList.contains('active') || app.ready) return;
     if (Camera.ready()) {
+      // הצלב נמצא במרכז שכבת הממשק; ממירים אותו לנקודה בתמונת המצלמה
+      const c = View.toViewport(View.w() / 2, View.h() / 2);
+      const target = Camera.toVideo(c.x, c.y);
       let person = null;
-      try { person = await Vision.detectPerson(video); } catch (e) { console.warn(e); }
-      drawDetection(person);
+      try { person = await Vision.detectPerson(video, target, prevBox); } catch (e) { console.warn(e); }
+      if (person) { prevBox = person.bbox; misses = 0; }
+      else if (++misses > 4) prevBox = null;                 // אם נעלם לזמן מה – מתחילים מחדש
+      setMarker(person);
       if (person) {
         const d = Vision.estimateDistance(person.bbox, video);
         samples.push(d); if (samples.length > 9) samples.shift();
@@ -386,7 +393,7 @@ async function runDetection() {
           $('calib-slider-val').textContent = meters(med);
         }
         const cx = person.bbox[0] + person.bbox[2] / 2;
-        const off = Math.abs(cx / video.videoWidth - 0.5);
+        const off = Math.abs(cx - target.x) / video.videoWidth;
         $('calib-hint').textContent =
           t(med < 1.6 ? 'calib.tooClose' : med > 3.8 ? 'calib.tooFar' : off > 0.15 ? 'calib.offCenter' : 'calib.good');
       } else {
@@ -398,15 +405,43 @@ async function runDetection() {
   step();
 }
 
-function drawDetection(person) {
+// סימון השחקן השני: חץ קטן מעל הראש (במקום מסגרת). התנועה מוחלקת כדי שלא ירצד.
+const marker = { target: null, pos: null, seen: 0, raf: 0 };
+
+function setMarker(person) {
+  if (!person) return;                                     // שומרים את המיקום האחרון לרגע קצר
+  const [x, y, w] = person.bbox;
+  const v = Camera.toViewport(x + w / 2, y);               // אמצע החלק העליון של הדמות
+  marker.target = View.fromViewport(v.x, v.y);
+  marker.seen = performance.now();
+}
+
+function markerLoop() {
+  const active = $('scr-calib').classList.contains('active') && !app.ready;
   octx.clearRect(0, 0, View.w(), View.h());
-  if (!person) return;
-  // הווידאו ממלא את המסך האמיתי; ממירים את פינות המסגרת לשכבת הממשק (שעשויה להיות מסובבת)
-  const { s, ox, oy } = Camera.coverTransform(innerWidth, innerHeight);
-  const [x, y, w, h] = person.bbox;
-  const a = View.fromViewport(x * s + ox, y * s + oy), b = View.fromViewport((x + w) * s + ox, (y + h) * s + oy);
-  octx.strokeStyle = '#3dff7a'; octx.lineWidth = 3;
-  octx.strokeRect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y));
+  if (!active) { Object.assign(marker, { raf: 0, pos: null, target: null }); return; }
+  marker.raf = requestAnimationFrame(markerLoop);
+  const now = performance.now();
+  if (!marker.target || now - marker.seen > 900) { marker.pos = null; return; }
+  const tg = marker.target;
+  marker.pos = marker.pos
+    ? { x: marker.pos.x + (tg.x - marker.pos.x) * 0.25, y: marker.pos.y + (tg.y - marker.pos.y) * 0.25 }
+    : { ...tg };
+  const tipY = Math.max(48, marker.pos.y - 8) + Math.sin(now / 220) * 4;   // אם הראש מחוץ לתמונה – בראש המסך
+  drawHeadArrow(octx, marker.pos.x, tipY);
+}
+
+function drawHeadArrow(ctx, x, tipY) {
+  ctx.save();
+  ctx.translate(x, tipY);
+  ctx.fillStyle = '#ffd23f';
+  ctx.strokeStyle = '#00000099'; ctx.lineWidth = 2;
+  ctx.shadowColor = '#000'; ctx.shadowBlur = 6;
+  ctx.beginPath();
+  ctx.moveTo(0, 0); ctx.lineTo(-13, -16); ctx.lineTo(-5, -16); ctx.lineTo(-5, -32);
+  ctx.lineTo(5, -32); ctx.lineTo(5, -16); ctx.lineTo(13, -16); ctx.closePath();
+  ctx.fill(); ctx.stroke();
+  ctx.restore();
 }
 
 $('btn-ready').onclick = () => {
