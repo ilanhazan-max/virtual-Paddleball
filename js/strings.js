@@ -115,6 +115,8 @@ export const STRINGS = {
     's.partnerConnecting': 'The second player is connecting…', 's.retrying': 'Trying again…',
     's.server': 'Connecting to the matchmaking server…', 's.finding': 'Looking for game {code}…',
     's.direct': 'Creating a direct link between the phones…',
+    's.relay': 'Direct link blocked by the network – connecting through the server…',
+    'toast.viaRelay': 'Connected through the server (this network blocks a direct link)',
     's.hostLinkFailed': 'The direct link with the second player failed – waiting for them to try again',
   },
 
@@ -221,6 +223,8 @@ export const STRINGS = {
     's.partnerConnecting': 'השחקן השני מתחבר…', 's.retrying': 'מנסה שוב…',
     's.server': 'מתחבר לשרת ההתחברות…', 's.finding': 'מחפש את המשחק {code}…',
     's.direct': 'יוצר חיבור ישיר בין הטלפונים…',
+    's.relay': 'החיבור הישיר נחסם ברשת – מתחבר דרך השרת…',
+    'toast.viaRelay': 'מחובר דרך השרת (הרשת הזו חוסמת חיבור ישיר)',
     's.hostLinkFailed': 'החיבור הישיר עם השחקן השני נכשל – ממתין לניסיון נוסף',
   },
 
@@ -327,6 +331,8 @@ export const STRINGS = {
     's.partnerConnecting': 'اللاعب الثاني يتصل…', 's.retrying': 'جارٍ المحاولة مرة أخرى…',
     's.server': 'جارٍ الاتصال بخادم الربط…', 's.finding': 'جارٍ البحث عن اللعبة {code}…',
     's.direct': 'جارٍ إنشاء اتصال مباشر بين الهاتفين…',
+    's.relay': 'الشبكة تحجب الاتصال المباشر – جارٍ الاتصال عبر الخادم…',
+    'toast.viaRelay': 'متصل عبر الخادم (هذه الشبكة تحجب الاتصال المباشر)',
     's.hostLinkFailed': 'فشل الاتصال المباشر مع اللاعب الثاني – في انتظار محاولة أخرى',
   },
 
@@ -433,6 +439,8 @@ export const STRINGS = {
     's.partnerConnecting': 'Le second joueur se connecte…', 's.retrying': 'Nouvel essai…',
     's.server': 'Connexion au serveur de mise en relation…', 's.finding': 'Recherche de la partie {code}…',
     's.direct': 'Création d’une connexion directe entre les téléphones…',
+    's.relay': 'Connexion directe bloquée par le réseau – connexion via le serveur…',
+    'toast.viaRelay': 'Connecté via le serveur (ce réseau bloque la connexion directe)',
     's.hostLinkFailed': 'La connexion directe avec le second joueur a échoué – en attente d’un nouvel essai',
   },
 
@@ -539,6 +547,8 @@ export const STRINGS = {
     's.partnerConnecting': 'El segundo jugador se está conectando…', 's.retrying': 'Reintentando…',
     's.server': 'Conectando con el servidor de emparejamiento…', 's.finding': 'Buscando la partida {code}…',
     's.direct': 'Creando una conexión directa entre los teléfonos…',
+    's.relay': 'La red bloquea la conexión directa – conectando a través del servidor…',
+    'toast.viaRelay': 'Conectado a través del servidor (esta red bloquea la conexión directa)',
     's.hostLinkFailed': 'Falló la conexión directa con el segundo jugador – esperando otro intento',
   },
 
@@ -645,6 +655,8 @@ export const STRINGS = {
     's.partnerConnecting': '第二位玩家正在连接…', 's.retrying': '正在重试…',
     's.server': '正在连接匹配服务器…', 's.finding': '正在寻找游戏 {code}…',
     's.direct': '正在建立两部手机之间的直接连接…',
+    's.relay': '网络阻止了直接连接 – 正在通过服务器连接…',
+    'toast.viaRelay': '已通过服务器连接（此网络阻止直接连接）',
     's.hostLinkFailed': '与第二位玩家的直接连接失败 – 正在等待重试',
   },
 
@@ -751,6 +763,8 @@ export const STRINGS = {
     's.partnerConnecting': 'もう1人のプレイヤーが接続中…', 's.retrying': '再試行中…',
     's.server': 'マッチングサーバーに接続中…', 's.finding': 'ゲーム {code} を探しています…',
     's.direct': 'スマホ同士の直接接続を作成中…',
+    's.relay': 'ネットワークが直接接続をブロックしています – サーバー経由で接続中…',
+    'toast.viaRelay': 'サーバー経由で接続しました（このネットワークは直接接続をブロックしています）',
     's.hostLinkFailed': 'もう1人のプレイヤーとの直接接続に失敗しました – 再試行を待っています',
   },
 };

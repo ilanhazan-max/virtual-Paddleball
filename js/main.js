@@ -176,7 +176,7 @@ $('btn-host').onclick = async () => {
   $('qr').innerHTML = '';
   const net = new Net();
   setupNet(net);
-  net.onOpen = () => { toast(t('toast.joined')); goCalibrate(); };
+  net.onOpen = () => { toast(t('toast.joined') + (net.via === 'relay' ? ' · ' + t('toast.viaRelay') : ''), 4000); goCalibrate(); };
   try {
     const code = await net.host();
     const url = `${location.origin}${location.pathname}?join=${code}` + (peerParam ? `&peer=${encodeURIComponent(peerParam)}` : '');
@@ -291,7 +291,7 @@ async function doJoin(code) {
   try {
     await net.join(code);
     if (app.net !== net) return;          // המשתמש יצא בינתיים
-    toast(t('conn.ok'));
+    toast(t(net.via === 'relay' ? 'toast.viaRelay' : 'conn.ok'), 4000);
     goCalibrate();
   } catch (e) {
     console.error(e);
