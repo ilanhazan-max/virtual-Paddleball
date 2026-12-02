@@ -69,15 +69,27 @@ export function describeError(e) {
   return t('e.generic', { code: type || (e && e.message) || '?' });
 }
 
+// ---- חיבור דרך השרת (גיבוי) ----
+// כשהרשת חוסמת חיבור ישיר בין הטלפונים (נפוץ ברשתות ביתיות/אורחים), מעבירים את הודעות המשחק
+// דרך שרת ההתחברות של PeerJS, שכבר מחובר לשני הטלפונים. השרת מעביר הודעות מסוג CANDIDATE לכל
+// מזהה – מסמנים את ההודעות שלנו ב‑connectionId מיוחד ומאזינים להן ישירות על החיבור לשרת.
+const RELAY_ID = 'vmrelay';
+const DIRECT_TIMEOUT = 10000;  // כמה זמן לחכות לחיבור ישיר לפני מעבר לחיבור דרך השרת
+const PING_MS = 3000;          // "אות חיים" בחיבור דרך השרת
+const LOST_MS = 15000;         // בלי אות חיים זמן כזה – החיבור נחשב מנותק
+
 export class Net {
   constructor() {
     this.peer = null;
-    this.conn = null;
-    this.connected = false;       // true רק אחרי שהחיבור הישיר נפתח בפועל
+    this.conn = null;             // חיבור ישיר (DataConnection)
+    this.relay = null;            // מזהה השותף כשמחוברים דרך השרת
+    this.connected = false;       // true רק אחרי שחיבור (ישיר או דרך השרת) נפתח בפועל
+    this.via = null;              // 'direct' | 'relay'
     this.onMessage = () => {};
     this.onOpen = () => {};
     this.onClose = () => {};
     this.onStatus = () => {};     // עדכוני שלבים למסך
+    this._relayWait = null;
   }
 
   host(attempt = 0) {
@@ -85,6 +97,7 @@ export class Net {
       const code = makeCode();
       const peer = new Peer(PREFIX + code, peerOptions());
       this.peer = peer;
+      this._listenRelay(peer);
       peer.on('open', () => resolve(code));
       peer.on('connection', (conn) => {
         // רק שותף אחד – אבל ניסיון קודם שלא נפתח (נתקע או נכשל) לא חוסם ניסיון חדש
@@ -105,27 +118,32 @@ export class Net {
         } else if (!peer.open) reject(e);
         else console.warn(e);
       });
-      // השרת מתווך רק את ההתחברות; אם הקשר אליו נפל (למשל מסך כבוי) – מתחברים שוב
+      // השרת מתווך את ההתחברות (ובגיבוי – גם את המשחק); אם הקשר אליו נפל, מתחברים שוב
       peer.on('disconnected', () => { try { if (!peer.destroyed) peer.reconnect(); } catch { /* */ } });
     });
   }
 
-  // ניסיון התחברות, עם ניסיון חוזר אוטומטי אם החיבור הישיר לא נפתח בזמן
-  async join(code, attempts = 2) {
+  // התחברות: קודם ניסיון לחיבור ישיר; אם הרשת חוסמת אותו – חיבור דרך השרת
+  async join(code) {
     let last;
-    for (let i = 0; i < attempts; i++) {
+    for (let i = 0; i < 2; i++) {
       try {
         await this._joinOnce(code, i);
         return;
       } catch (e) {
         last = e;
+        if (e && e.message === 'timeout' && this.peer && this.peer.open) {
+          // השרת והמשחק נמצאו, אבל החיבור הישיר לא נפתח – עוברים לחיבור דרך השרת
+          try { await this._relayJoin(code); return; }
+          catch (e2) { e.diag = (e.diag || '') + ' relay=' + (e2.message || e2.type); }
+        }
         this._reset();
         if (e && e.type === 'peer-unavailable' && i === 0) {
           // ייתכן שהשחקן הראשי רק עכשיו התחבר מחדש לשרת – מנסים שוב פעם אחת
           await new Promise((r) => setTimeout(r, 1500));
           continue;
         }
-        if (!(e && e.message === 'timeout')) break;
+        break;
       }
     }
     throw last;
@@ -145,6 +163,7 @@ export class Net {
       this.onStatus(t(i ? 's.retrying' : 's.server'));
       const peer = new Peer(peerOptions());
       this.peer = peer;
+      this._listenRelay(peer);
       let timer = setTimeout(() => fail(new Error('timeout')), 15000);
       peer.on('error', (e) => fail(e));
       peer.on('open', () => {
@@ -152,7 +171,7 @@ export class Net {
         this.onStatus(t('s.finding', { code }));
         conn = peer.connect(PREFIX + code, { reliable: true });
         clearTimeout(timer);
-        timer = setTimeout(() => fail(new Error('timeout')), 15000);
+        timer = setTimeout(() => fail(new Error('timeout')), DIRECT_TIMEOUT);
         conn.on('iceStateChanged', (st) => {
           if (st === 'checking') { stage = 'direct'; this.onStatus(t('s.direct')); }
           if (st === 'failed') fail(new Error('timeout'));
@@ -162,18 +181,86 @@ export class Net {
     });
   }
 
+  // ---- חיבור דרך השרת ----
+  _relaySend(dst, m) {
+    try { this.peer.socket.send({ type: 'CANDIDATE', dst, payload: { connectionId: RELAY_ID, vm: m } }); } catch { /* */ }
+  }
+
+  _listenRelay(peer) {
+    peer.socket.on('message', (d) => {
+      if (!d || d.type !== 'CANDIDATE' || !d.payload || d.payload.connectionId !== RELAY_ID) return;
+      // PeerJS שומר הודעות שהוא לא מזהה; מנקים כדי שלא יצטברו
+      try { peer._lostMessages && peer._lostMessages.delete(RELAY_ID); } catch { /* */ }
+      this._onRelay(d.src, d.payload.vm);
+    });
+  }
+
+  _onRelay(src, m) {
+    if (!m || !m.t) return;
+    if (m.t === '__hello') {                      // אצל השחקן הראשי: השותף מבקש חיבור דרך השרת
+      if (this.connected && this.relay !== src) { this._relaySend(src, { t: '__busy' }); return; }
+      if (this.conn) this._drop(this.conn);       // ניסיון החיבור הישיר שנכשל
+      this._startRelay(src);
+      this._relaySend(src, { t: '__ok' });
+      if (!this._opened) { this._opened = true; this.onOpen(); }
+      return;
+    }
+    if (m.t === '__ok' && this._relayWait) { this._startRelay(src); this._relayWait.resolve(); return; }
+    if (m.t === '__busy' && this._relayWait) { this._relayWait.reject(new Error('busy')); return; }
+    if (src !== this.relay) return;
+    this._seen = performance.now();
+    if (m.t === '__ping') return;
+    if (m.t === '__bye') { this._lostRelay(); return; }
+    this.onMessage(m);
+  }
+
+  _relayJoin(code) {
+    return new Promise((resolve, reject) => {
+      this.onStatus(t('s.relay'));
+      if (this.conn) this._drop(this.conn);
+      const dst = PREFIX + code;
+      const timer = setTimeout(() => done(new Error('relay-timeout')), 8000);
+      const done = (err) => { clearTimeout(timer); clearInterval(again); this._relayWait = null; err ? reject(err) : resolve(); };
+      this._relayWait = { resolve: () => { done(); if (!this._opened) { this._opened = true; this.onOpen(); } }, reject: done };
+      this._relaySend(dst, { t: '__hello' });
+      const again = setInterval(() => this._relaySend(dst, { t: '__hello' }), 2000);
+    });
+  }
+
+  _startRelay(src) {
+    this.relay = src;
+    this.connected = true;
+    this.via = 'relay';
+    this._seen = performance.now();
+    clearInterval(this._ping);
+    this._ping = setInterval(() => {
+      this._relaySend(this.relay, { t: '__ping' });
+      if (performance.now() - this._seen > LOST_MS) this._lostRelay();
+    }, PING_MS);
+  }
+
+  _lostRelay() {
+    if (!this.relay) return;
+    clearInterval(this._ping);
+    this.relay = null; this._opened = false;
+    if (this.connected) { this.connected = false; this.onClose(); }
+  }
+
+  // ---- חיבור ישיר ----
   _bind(conn, cb) {
     this.conn = conn;
     conn.on('open', () => {
-      if (this.conn !== conn) return;
+      if (this.conn !== conn || this.relay) return;
       this.connected = true;
+      this.via = 'direct';
+      this._opened = true;
       this.onOpen();
       if (cb) cb();
     });
     conn.on('data', (d) => { if (this.conn === conn) this.onMessage(d); });
     conn.on('close', () => {
       // ניתוק נחשב רק אם החיבור הזה באמת נפתח והוא החיבור הפעיל
-      if (this.conn === conn && this.connected) { this.connected = false; this.onClose(); }
+      if (this.conn === conn && this.connected && !this.relay) { this.connected = false; this._opened = false; this.onClose(); }
       else if (this.conn === conn) this.conn = null;
     });
     conn.on('error', (e) => console.warn('conn', e));
@@ -185,13 +272,16 @@ export class Net {
   }
 
   _reset() {
+    clearInterval(this._ping);
+    try { if (this.relay) this._relaySend(this.relay, { t: '__bye' }); } catch { /* */ }
     try { if (this.conn) this.conn.close(); } catch { /* */ }
     try { if (this.peer) this.peer.destroy(); } catch { /* */ }
-    this.conn = null; this.peer = null; this.connected = false;
+    this.conn = null; this.peer = null; this.connected = false; this.relay = null; this._opened = false; this.via = null;
   }
 
   send(msg) {
-    if (this.conn && this.conn.open) this.conn.send(msg);
+    if (this.relay) this._relaySend(this.relay, msg);
+    else if (this.conn && this.conn.open) this.conn.send(msg);
   }
 
   close() {
