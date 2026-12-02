@@ -144,6 +144,9 @@ function route(m) {
   if (!m || !m.t) return;
   if (app.game && app.game.handles(m.t)) { app.game.onNet(m); return; }
   switch (m.t) {
+    case 'hello':
+      if (m.v && m.v !== VERSION) toast(t('toast.versionMismatch', { v: m.v }), 8000);
+      break;
     case 'ready':
       app.partnerReady = true;
       app.partnerDist = m.dist;
@@ -176,7 +179,11 @@ $('btn-host').onclick = async () => {
   $('qr').innerHTML = '';
   const net = new Net();
   setupNet(net);
-  net.onOpen = () => { toast(t('toast.joined') + (net.via === 'relay' ? ' · ' + t('toast.viaRelay') : ''), 4000); goCalibrate(); };
+  net.onOpen = () => {
+    toast(t('toast.joined') + (net.via === 'relay' ? ' · ' + t('toast.viaRelay') : ''), 4000);
+    net.send({ t: 'hello', v: VERSION });          // בדיקה ששני הטלפונים מריצים אותה גרסה
+    goCalibrate();
+  };
   try {
     const code = await net.host();
     const url = `${location.origin}${location.pathname}?join=${code}` + (peerParam ? `&peer=${encodeURIComponent(peerParam)}` : '');
@@ -184,6 +191,7 @@ $('btn-host').onclick = async () => {
     qr.addData(url); qr.make();
     $('qr').innerHTML = `<img alt="QR" src="${qr.createDataURL(8, 0)}">`;
     $('host-code').textContent = code;
+    $('host-version').textContent = 'v ' + VERSION;
     $('host-status').textContent = t('host.waiting');
   } catch (e) {
     console.error(e);
@@ -292,6 +300,7 @@ async function doJoin(code) {
     await net.join(code);
     if (app.net !== net) return;          // המשתמש יצא בינתיים
     toast(t(net.via === 'relay' ? 'toast.viaRelay' : 'conn.ok'), 4000);
+    net.send({ t: 'hello', v: VERSION });
     goCalibrate();
   } catch (e) {
     console.error(e);

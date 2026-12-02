@@ -65,6 +65,7 @@ export function describeError(e) {
   if (type === 'peer-unavailable') return t('e.notFound');
   if (type === 'network' || type === 'server-error' || type === 'socket-error' || type === 'socket-closed') return t('e.server');
   if (type === 'browser-incompatible') return t('e.browser');
+  if (e && e.relayFailed) return t('e.relayFailed');
   if (e && e.message === 'timeout') return t('e.timeout');
   return t('e.generic', { code: type || (e && e.message) || '?' });
 }
@@ -74,7 +75,8 @@ export function describeError(e) {
 // דרך שרת ההתחברות של PeerJS, שכבר מחובר לשני הטלפונים. השרת מעביר הודעות מסוג CANDIDATE לכל
 // מזהה – מסמנים את ההודעות שלנו ב‑connectionId מיוחד ומאזינים להן ישירות על החיבור לשרת.
 const RELAY_ID = 'vmrelay';
-const DIRECT_TIMEOUT = 10000;  // כמה זמן לחכות לחיבור ישיר לפני מעבר לחיבור דרך השרת
+const RELAY_AFTER = 6000;      // אחרי כמה זמן מתחילים (במקביל) גם חיבור דרך השרת
+const JOIN_TIMEOUT = 30000;    // סך כל הזמן לניסיון התחברות
 const PING_MS = 3000;          // "אות חיים" בחיבור דרך השרת
 const LOST_MS = 15000;         // בלי אות חיים זמן כזה – החיבור נחשב מנותק
 
@@ -123,60 +125,80 @@ export class Net {
     });
   }
 
-  // התחברות: קודם ניסיון לחיבור ישיר; אם הרשת חוסמת אותו – חיבור דרך השרת
+  // התחברות: חיבור ישיר, ובמקביל (אחרי כמה שניות) גם חיבור דרך השרת – מה שנפתח קודם מנצח.
+  // ברשתות מסוימות החיבור הישיר לוקח זמן רב (ואז לא מוותרים עליו מוקדם מדי);
+  // ברשתות אחרות הוא חסום לגמרי (ואז החיבור דרך השרת מציל את המצב).
   async join(code) {
-    let last;
     for (let i = 0; i < 2; i++) {
       try {
         await this._joinOnce(code, i);
         return;
       } catch (e) {
-        last = e;
-        if (e && e.message === 'timeout' && this.peer && this.peer.open) {
-          // השרת והמשחק נמצאו, אבל החיבור הישיר לא נפתח – עוברים לחיבור דרך השרת
-          try { await this._relayJoin(code); return; }
-          catch (e2) { e.diag = (e.diag || '') + ' relay=' + (e2.message || e2.type); }
-        }
         this._reset();
         if (e && e.type === 'peer-unavailable' && i === 0) {
           // ייתכן שהשחקן הראשי רק עכשיו התחבר מחדש לשרת – מנסים שוב פעם אחת
           await new Promise((r) => setTimeout(r, 1500));
           continue;
         }
-        break;
+        throw e;
       }
     }
-    throw last;
   }
 
   _joinOnce(code, i) {
     return new Promise((resolve, reject) => {
-      let stage = 'server', conn = null, done = false;
+      let stage = 'server', conn = null, settled = false, relayTried = false, helloTimer = null;
+      const dst = PREFIX + code;
+      const finish = () => { clearTimeout(timer); clearTimeout(relayTimer); clearInterval(helloTimer); this._relayWait = null; };
       // כישלון: מצרפים לשגיאה את השלב ואת מצב החיבור, כדי שיופיעו במסך השגיאה
       const fail = async (e) => {
-        if (done) return;
-        done = true;
-        clearTimeout(timer);
-        e.diag = `try=${i + 1} stage=${stage} err=${e.type || e.message}` + (conn ? ' ' + await iceSummary(conn) : '');
+        if (settled) return;
+        settled = true;
+        finish();
+        if (relayTried && e.message === 'timeout') e.relayFailed = true;
+        e.diag = `try=${i + 1} stage=${stage} err=${e.type || e.message}` + (conn ? ' ' + await iceSummary(conn) : '') +
+          (relayTried ? ' relay=no-answer' : '');
         reject(e);
       };
+      const win = (via) => {
+        if (settled) return;
+        settled = true;
+        finish();
+        if (via === 'relay' && this.conn) this._drop(this.conn);   // החיבור הישיר כבר לא נחוץ
+        resolve();
+      };
+      // חיבור דרך השרת: שולחים "שלום" לשחקן הראשי כל 2 שניות עד שהוא עונה
+      const startRelay = () => {
+        if (relayTried || settled) return;
+        relayTried = true;
+        this.onStatus(t('s.relay'));
+        this._relayWait = {
+          resolve: (src) => { this._startRelay(src); if (!this._opened) { this._opened = true; this.onOpen(); } win('relay'); },
+          reject: () => {},           // השחקן הראשי כבר מחובר ישירות – ממשיכים לחכות לחיבור הישיר
+        };
+        this._relaySend(dst, { t: '__hello' });
+        helloTimer = setInterval(() => this._relaySend(dst, { t: '__hello' }), 2000);
+      };
+
       this.onStatus(t(i ? 's.retrying' : 's.server'));
       const peer = new Peer(peerOptions());
       this.peer = peer;
       this._listenRelay(peer);
+      let relayTimer = null;
       let timer = setTimeout(() => fail(new Error('timeout')), 15000);
-      peer.on('error', (e) => fail(e));
+      peer.on('error', (e) => { if (e.type === 'peer-unavailable' || !peer.open) fail(e); else console.warn(e); });
       peer.on('open', () => {
         stage = 'find';
         this.onStatus(t('s.finding', { code }));
-        conn = peer.connect(PREFIX + code, { reliable: true });
+        conn = peer.connect(dst, { reliable: true });
         clearTimeout(timer);
-        timer = setTimeout(() => fail(new Error('timeout')), DIRECT_TIMEOUT);
+        timer = setTimeout(() => fail(new Error('timeout')), JOIN_TIMEOUT);
+        relayTimer = setTimeout(startRelay, RELAY_AFTER);
         conn.on('iceStateChanged', (st) => {
-          if (st === 'checking') { stage = 'direct'; this.onStatus(t('s.direct')); }
-          if (st === 'failed') fail(new Error('timeout'));
+          if (st === 'checking') { stage = 'direct'; if (!relayTried) this.onStatus(t('s.direct')); }
+          if (st === 'failed') startRelay();            // החיבור הישיר נכשל – לא מחכים, עוברים לשרת
         });
-        this._bind(conn, () => { if (done) return; done = true; clearTimeout(timer); resolve(); });
+        this._bind(conn, () => win('direct'));
       });
     });
   }
@@ -198,33 +220,30 @@ export class Net {
   _onRelay(src, m) {
     if (!m || !m.t) return;
     if (m.t === '__hello') {                      // אצל השחקן הראשי: השותף מבקש חיבור דרך השרת
-      if (this.connected && this.relay !== src) { this._relaySend(src, { t: '__busy' }); return; }
-      if (this.conn) this._drop(this.conn);       // ניסיון החיבור הישיר שנכשל
+      if (this.relay === src) { this._relaySend(src, { t: '__ok' }); return; }       // "שלום" חוזר
+      if (this.connected) {
+        // כבר מחוברים ישירות – לאותו שותף זה רק "שלום" מאוחר; לאחר – המשחק תפוס
+        this._relaySend(src, { t: this.conn && this.conn.peer === src ? '__direct' : '__busy' });
+        return;
+      }
+      if (this.conn) this._drop(this.conn);       // ניסיון החיבור הישיר שעוד לא נפתח
       this._startRelay(src);
       this._relaySend(src, { t: '__ok' });
       if (!this._opened) { this._opened = true; this.onOpen(); }
       return;
     }
-    if (m.t === '__ok' && this._relayWait) { this._startRelay(src); this._relayWait.resolve(); return; }
-    if (m.t === '__busy' && this._relayWait) { this._relayWait.reject(new Error('busy')); return; }
+    if (m.t === '__ok') {
+      if (this._relayWait) { this._relayWait.resolve(src); return; }
+      // החיבור הישיר נפתח אצלי, אבל השחקן הראשי כבר עבר לשרת – עוברים גם אני (בלי ניתוק)
+      if (!this.relay && this.connected) { const c = this.conn; this.relay = src; this._startRelay(src); if (c) this._drop(c); }
+      return;
+    }
+    if (m.t === '__busy' || m.t === '__direct') { if (this._relayWait) this._relayWait.reject(new Error(m.t)); return; }
     if (src !== this.relay) return;
     this._seen = performance.now();
     if (m.t === '__ping') return;
     if (m.t === '__bye') { this._lostRelay(); return; }
     this.onMessage(m);
-  }
-
-  _relayJoin(code) {
-    return new Promise((resolve, reject) => {
-      this.onStatus(t('s.relay'));
-      if (this.conn) this._drop(this.conn);
-      const dst = PREFIX + code;
-      const timer = setTimeout(() => done(new Error('relay-timeout')), 8000);
-      const done = (err) => { clearTimeout(timer); clearInterval(again); this._relayWait = null; err ? reject(err) : resolve(); };
-      this._relayWait = { resolve: () => { done(); if (!this._opened) { this._opened = true; this.onOpen(); } }, reject: done };
-      this._relaySend(dst, { t: '__hello' });
-      const again = setInterval(() => this._relaySend(dst, { t: '__hello' }), 2000);
-    });
   }
 
   _startRelay(src) {
@@ -259,9 +278,13 @@ export class Net {
     });
     conn.on('data', (d) => { if (this.conn === conn) this.onMessage(d); });
     conn.on('close', () => {
-      // ניתוק נחשב רק אם החיבור הזה באמת נפתח והוא החיבור הפעיל
-      if (this.conn === conn && this.connected && !this.relay) { this.connected = false; this._opened = false; this.onClose(); }
-      else if (this.conn === conn) this.conn = null;
+      // ניתוק נחשב רק אם החיבור הזה באמת נפתח והוא החיבור הפעיל.
+      // נותנים 3 שניות חסד: ייתכן שהשחקן הראשי בדיוק עבר לחיבור דרך השרת.
+      if (this.conn !== conn) return;
+      if (!this.connected) { this.conn = null; return; }
+      setTimeout(() => {
+        if (this.conn === conn && this.connected && !this.relay) { this.connected = false; this._opened = false; this.onClose(); }
+      }, 3000);
     });
     conn.on('error', (e) => console.warn('conn', e));
   }
