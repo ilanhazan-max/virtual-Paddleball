@@ -49,7 +49,8 @@ export const LEVELS = {
   normal: { hitRadius: 20, window: [0.5, 1.3],  speedMul: 0.9,  slow: 0.65 },
   hard:   { hitRadius: 13, window: [0.7, 1.15], speedMul: 1.2,  slow: 0.85 },
 };
-const SLOW_FROM = 0.55;   // מאיזה חלק של המעוף מתחיל ההילוך האיטי
+const SLOW_FROM = 0.55;
+const STALL_MS = 9000;    // שני השחקנים "מחכים" זמן רב בלי שקורה דבר – מסנכרנים מחדש   // מאיזה חלק של המעוף מתחיל ההילוך האיטי
 
 // ---- קיר (שחקן יחיד) ----
 const EYE_H = 1.4;        // גובה העיניים מעל הרצפה (לציור הקיר והרשת)
@@ -135,7 +136,12 @@ export class Game {
   later(fn, ms) {
     const id = setTimeout(() => { if (this.alive) fn(); }, ms);
     this.timers.push(id);
+    return id;
   }
+
+  // מעקב אחרי זמן הכניסה לכל מצב – לזיהוי "תקיעה"
+  get phase() { return this._phase; }
+  set phase(v) { if (v !== this._phase) { this._phase = v; this._phaseSince = performance.now(); } }
 
   resize() {
     const dpr = window.devicePixelRatio || 1;
@@ -144,7 +150,7 @@ export class Game {
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
 
-  handles(t) { return t === 'ball' || t === 'fault'; }
+  handles(t) { return t === 'ball' || t === 'fault' || t === 'resync' || t === 'resyncReq'; }
 
   send(m) { if (!this.solo && this.net) this.net.send(m); }
 
@@ -158,6 +164,8 @@ export class Game {
   }
 
   enterServe() {
+    // ההגשה של השותף כבר הגיעה (ההודעה על הפסילה התעכבה ברשת) – לא מוחקים כדור שבדרך
+    if (this.phase === 'incoming' || this.phase === 'outgoing') return;
     this.ball = null;
     if (this.S.server === this.me) {
       this.phase = 'serve';
@@ -280,6 +288,8 @@ export class Game {
   }
 
   startIncoming({ ty, tp, sx, sz, T }) {
+    // כדור הגיע – ביטול ההמתנה לפסילה הקודמת, אם עדיין לא הסתיימה
+    clearTimeout(this._serveTimer); clearTimeout(this._newBallTimer);
     this.ball = { kind: 'in', t0: performance.now(), T: T * 1000, ty, tp, sx, sz, p: 0, locked: false };
     this.phase = 'incoming';
     this.updateHUD();
@@ -290,7 +300,43 @@ export class Game {
   onNet(m) {
     if (!this.alive || !this.S) return;
     if (m.t === 'ball') this.receiveBall(m);
-    else if (m.t === 'fault') this.applyFault(m.S, m.who, m.reason);
+    else if (m.t === 'fault') {
+      // פסילה ישנה או כפולה (הגיעה באיחור) לא דורסת מצב חדש יותר
+      if ((m.S.seq || 0) <= (this.S.seq || 0)) return;
+      this.applyFault(m.S, m.who, m.reason);
+    }
+    else if (m.t === 'resyncReq') { if (this.me === 'A') this.resync(); }
+    else if (m.t === 'resync') this.applyResync(m.S);
+  }
+
+  // ---------- סנכרון מחדש ----------
+  // אם שני הצדדים מחכים זה לזה (למשל אחרי הודעה שהתעכבה ברשת), השחקן הראשי (A) קובע את המצב:
+  // שולח את המצב שלו, ושניהם מתחילים מחדש מאותה הגשה. השחקן השני רק מבקש סנכרון.
+  checkStall(now) {
+    if (this.solo || !this.S) return;
+    const waiting = this.phase === 'waitServe' || this.phase === 'waitReturn';
+    if (!waiting || now - this._phaseSince < STALL_MS || now - (this._lastResync || 0) < STALL_MS) return;
+    this._lastResync = now;
+    if (this.me === 'A') this.resync();
+    else this.send({ t: 'resyncReq' });
+  }
+
+  resync() {
+    const S = JSON.parse(JSON.stringify(this.S));
+    S.seq = (S.seq || 0) + 1;
+    S.rally = 0;
+    this.send({ t: 'resync', S });
+    this.applyResync(S);
+  }
+
+  applyResync(S) {
+    this.timers.forEach(clearTimeout); this.timers = [];
+    this.ball = null; this.waiting = null;
+    this.S = S;
+    this._lastResync = performance.now();
+    this.updateHUD();
+    this.phase = 'idle';
+    this.enterServe();
   }
 
   fault(who, reason) {
@@ -300,6 +346,7 @@ export class Game {
     S.best = Math.max(S.best, S.rally);
     S.rally = 0;
     S.server = who;                 // מי שנפסל מרים כדור חדש ומגיש
+    S.seq = (S.seq || 0) + 1;       // מספור – כדי לזהות הודעות פסילה ישנות
     this.send({ t: 'fault', who, reason, S });
     this.applyFault(S, who, reason);
   }
@@ -316,8 +363,8 @@ export class Game {
     if (S.balls[who] <= 0) {
       this.later(() => this.finish(), 2400);
     } else {
-      this.later(() => { this.say(t('g.newBall'), t(mine ? 'g.ballsLeftYou' : 'g.ballsLeftPartner', { n: S.balls[who] })); }, 1600);
-      this.later(() => this.enterServe(), 3000);
+      this._newBallTimer = this.later(() => { this.say(t('g.newBall'), t(mine ? 'g.ballsLeftYou' : 'g.ballsLeftPartner', { n: S.balls[who] })); }, 1600);
+      this._serveTimer = this.later(() => this.enterServe(), 3000);
     }
   }
 
@@ -509,6 +556,7 @@ export class Game {
     if (!this.solo && !this._detecting && now - this._lastDetect > 600 && Vision.model && Camera.ready()) {
       this.anchorToPartner();
     }
+    this.checkStall(now);
     const b = this.ball;
     if (b) {
       if (b.kind === 'in') b.p += (dt * 1000 / b.T) * this.rate(b.p);
