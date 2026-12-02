@@ -91,6 +91,40 @@ input[type=range] { width: 100%; padding: 0; }
 .sensor-line { font-size: .8rem; opacity: .8; margin: 2px 0; }
 .quit { position: fixed; bottom: max(14px, env(safe-area-inset-bottom)); left: 14px; font-size: 1.3rem; text-decoration: none; background: #00000080; border-radius: 50%; width: 42px; height: 42px; padding: 0; }
 
+.conn-line { font-size: .9rem; margin: 2px 0; font-weight: 600; }
+.howto {
+  position: fixed; inset: 0; z-index: 8; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 10px; padding: max(14px, env(safe-area-inset-top)) 14px max(14px, env(safe-area-inset-bottom));
+  text-align: center; overflow-y: auto;
+  background: radial-gradient(circle at 50% 20%, #1e7fb0 0%, #0b3d5c 55%, #051c2b 100%);
+}
+.howto[hidden] { display: none; }
+.howto h2 { margin: 0; }
+.howto-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; width: min(440px, 100%); }
+.hcard { margin: 0; background: #00000040; border-radius: 14px; padding: 8px; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.hcard svg { width: 100%; height: auto; max-height: 24vh; }
+.hcard figcaption { font-size: .85rem; line-height: 1.25; }
+.howto svg g, .howto svg circle, .howto svg ellipse { transform-box: view-box; }
+/* חבטה: הטלפון נמשך לאחור ונשלף קדימה סביב היד */
+.anim-swing { transform-origin: 40px 100px; animation: hw-swing 1.8s ease-in-out infinite; }
+@keyframes hw-swing { 0%, 45% { transform: rotate(-20deg); } 58% { transform: rotate(38deg); } 75%, 100% { transform: rotate(-20deg); } }
+.anim-fly { animation: hw-fly 1.8s linear infinite; }
+@keyframes hw-fly { 0%, 56% { transform: translate(0, 0); opacity: 1; } 57% { transform: translate(0, 0); } 90% { transform: translate(70px, 30px) scale(.4); opacity: 0; } 100% { opacity: 0; } }
+/* הטיה לצדדים סביב היד */
+.anim-tilt { transform-origin: 60px 104px; animation: hw-tilt 3.2s ease-in-out infinite; }
+@keyframes hw-tilt { 0%, 8% { transform: rotate(0); } 22%, 34% { transform: rotate(-26deg); } 48%, 58% { transform: rotate(0); } 72%, 84% { transform: rotate(26deg); } 100% { transform: rotate(0); } }
+.anim-side-l { animation: hw-side-l 3.2s ease-in-out infinite; }
+.anim-side-r { animation: hw-side-r 3.2s ease-in-out infinite; }
+@keyframes hw-side-l { 0%, 12%, 40%, 100% { opacity: .25; } 22%, 34% { opacity: 1; } }
+@keyframes hw-side-r { 0%, 60%, 90%, 100% { opacity: .25; } 72%, 84% { opacity: 1; } }
+/* כדרור: הכדור קופץ, והטלפון "דוחף" אותו למטה כשהוא עולה */
+.anim-bounce { animation: hw-bounce 1.3s ease-in-out infinite; }
+@keyframes hw-bounce { 0% { transform: translateY(0); } 50% { transform: translateY(66px) scale(1.1, .9); } 100% { transform: translateY(0); } }
+.anim-shadow { transform-origin: 62px 112px; animation: hw-shadow 1.3s ease-in-out infinite; }
+@keyframes hw-shadow { 0%, 100% { transform: scale(.6); opacity: .5; } 50% { transform: scale(1.2); opacity: 1; } }
+.anim-press { animation: hw-press 1.3s ease-in-out infinite; }
+@keyframes hw-press { 0%, 100% { transform: translateY(3px); } 15%, 85% { transform: translateY(0); } }
+@media (prefers-reduced-motion: reduce) { .howto * { animation: none !important; } }
 .perm {
   position: fixed; inset: 0; z-index: 9; display: flex; flex-direction: column; align-items: center; justify-content: center;
   gap: 16px; padding: 24px; text-align: center; background: #051c2bf2; font-size: 1.15rem;

@@ -66,6 +66,7 @@
         <small data-i18n="set.sensHint">Lower value = a lighter swing is enough</small>
       </label>
     </details>
+    <button id="btn-howto" class="link" data-i18n="howto.btn">📱 How to hold the phone</button>
     <p class="hint" data-i18n="home.hint">Camera and motion sensor access is required.</p>
     <p class="version" id="app-version"></p>
   </section>
@@ -134,9 +135,13 @@
         <span id="calib-slider-val">2.5 m</span>
       </label>
       <p id="calib-partner" class="status"></p>
+      <p id="calib-conn" class="conn-line" hidden></p>
       <p id="calib-sensor" class="sensor-line"></p>
       <button id="btn-ready" class="big primary" data-i18n="calib.readyDuo">I'm ready – calibrated</button>
-      <button class="link back" data-i18n="calib.exit">Exit</button>
+      <div class="row">
+        <button id="btn-howto-calib" class="link" data-i18n="howto.btn">📱 How to hold the phone</button>
+        <button class="link back" data-i18n="calib.exit">Exit</button>
+      </div>
     </div>
   </section>
 
@@ -162,6 +167,65 @@
     <p id="over-wait" class="status" hidden data-i18n="over.wait">Waiting for the main player…</p>
     <button id="btn-home" class="link" data-i18n="over.home">Home screen</button>
   </section>
+
+  <!-- הדגמה: איך להחזיק את הטלפון -->
+  <div id="howto" class="howto" hidden>
+    <h2 data-i18n="howto.title">How to hold the phone</h2>
+    <div class="howto-cards">
+      <figure class="hcard">
+        <svg viewBox="0 0 120 120" aria-hidden="true">
+          <rect x="38" y="6" width="44" height="84" rx="8" fill="#1b1b1f" stroke="#e8e8e8" stroke-width="2"/>
+          <rect x="42" y="13" width="36" height="70" rx="3" fill="#1e7fb0"/>
+          <circle cx="60" cy="46" r="8" fill="none" stroke="#ffd23f" stroke-width="2"/>
+          <path d="M60 34v24M48 46h24" stroke="#ffd23f" stroke-width="1.5"/>
+          <path d="M34 80q-5 3-5 12v8q0 16 31 16t31-16v-8q0-9-5-12z" fill="#f1c27d" stroke="#c98f4a" stroke-width="1.5"/>
+          <ellipse cx="33" cy="72" rx="6" ry="12" transform="rotate(-12 33 72)" fill="#f1c27d" stroke="#c98f4a" stroke-width="1.5"/>
+          <path d="M45 88q15 4 30 0M44 96q16 4 32 0M45 104q15 4 30 0" fill="none" stroke="#c98f4a" stroke-width="1.4" stroke-linecap="round"/>
+        </svg>
+        <figcaption data-i18n="howto.grip">Hold it upright like a paddle: screen toward you, back camera toward your partner</figcaption>
+      </figure>
+      <figure class="hcard">
+        <svg viewBox="0 0 120 120" aria-hidden="true">
+          <path d="M22 44A62 62 0 0 1 84 50" fill="none" stroke="#ffffff66" stroke-width="2" stroke-dasharray="3 5"/>
+          <g class="anim-swing">
+            <rect x="36" y="20" width="9" height="80" rx="3" fill="#1b1b1f" stroke="#e8e8e8" stroke-width="2"/>
+            <circle cx="47.5" cy="28" r="2.6" fill="#5ad1ff"/>
+            <circle class="anim-fly" cx="58" cy="26" r="6" fill="#ffd23f"/>
+          </g>
+          <circle cx="40" cy="100" r="12" fill="#f1c27d" stroke="#c98f4a" stroke-width="1.5"/>
+          <path d="M84 84h26m-7-6 7 6-7 6" fill="none" stroke="#5ad1ff" stroke-width="2.5" stroke-linecap="round"/>
+        </svg>
+        <figcaption data-i18n="howto.swing">To hit: a short, sharp flick forward</figcaption>
+      </figure>
+      <figure class="hcard">
+        <svg viewBox="0 0 120 120" aria-hidden="true">
+          <circle class="anim-side-l" cx="9" cy="22" r="7" fill="#ffd23f"/>
+          <circle class="anim-side-r" cx="111" cy="22" r="7" fill="#ffd23f"/>
+          <g class="anim-tilt">
+            <rect x="42" y="8" width="36" height="74" rx="7" fill="#1b1b1f" stroke="#e8e8e8" stroke-width="2"/>
+            <rect x="45.5" y="14" width="29" height="62" rx="3" fill="#1e7fb0"/>
+            <path d="M38 76q-4 3-4 10v6q0 14 26 14t26-14v-6q0-7-4-10z" fill="#f1c27d" stroke="#c98f4a" stroke-width="1.5"/>
+            <path d="M46 86q14 4 28 0M46 93q14 4 28 0" fill="none" stroke="#c98f4a" stroke-width="1.4" stroke-linecap="round"/>
+          </g>
+        </svg>
+        <figcaption data-i18n="howto.tilt">Ball to the side? Tilt the phone toward it</figcaption>
+      </figure>
+      <figure class="hcard">
+        <svg viewBox="0 0 120 120" aria-hidden="true">
+          <line x1="6" y1="112" x2="114" y2="112" stroke="#ffffff99" stroke-width="2"/>
+          <ellipse class="anim-shadow" cx="62" cy="112" rx="10" ry="2.5" fill="#00000066"/>
+          <g class="anim-press">
+            <rect x="34" y="16" width="62" height="9" rx="3" fill="#1b1b1f" stroke="#e8e8e8" stroke-width="2"/>
+            <circle cx="62" cy="27.5" r="2.4" fill="#5ad1ff"/>
+          </g>
+          <circle cx="28" cy="21" r="11" fill="#f1c27d" stroke="#c98f4a" stroke-width="1.5"/>
+          <circle class="anim-bounce" cx="62" cy="38" r="7" fill="#ffd23f"/>
+        </svg>
+        <figcaption data-i18n="howto.floor">Solo: point the camera at the floor to dribble</figcaption>
+      </figure>
+    </div>
+    <button id="btn-howto-ok" class="big primary" data-i18n="howto.ok">Got it</button>
+  </div>
 
   <!-- מוצג בזמן שהדפדפן מחכה לאישור ההרשאות -->
   <div id="perm" class="perm" hidden>

@@ -349,6 +349,10 @@ function goCalibrate() {
   $('calib-slider-val').textContent = meters($('calib-slider').value);
   if (!solo && Camera.stream) runDetection();
   showSensorReadout();
+  // בפעם הראשונה – הדגמה איך להחזיק את הטלפון
+  let seen = false;
+  try { seen = localStorage.getItem('vm-howto') === '1'; } catch { /* */ }
+  if (!seen) showHowto();
 }
 
 // קריאת החיישנים בזמן אמת – כדי לוודא שהכיוון נמדד נכון במכשיר
@@ -356,12 +360,25 @@ function showSensorReadout() {
   const tick = () => {
     if (!$('scr-calib').classList.contains('active')) return;
     const a = Sensors.aim();
+    // סוג החיבור לשותף (ישיר / דרך השרת) – מתעדכן גם אם החיבור עבר מנתיב לנתיב
+    const via = app.mode !== 'solo' && app.net && app.net.via;
+    $('calib-conn').hidden = !via;
+    if (via) $('calib-conn').textContent = t(via === 'relay' ? 'conn.typeRelay' : 'conn.typeDirect');
     $('calib-sensor').textContent =
       t('calib.sensor', { yaw: a.yaw.toFixed(0), roll: (a.roll || 0).toFixed(0), src: t('src.' + Sensors.source()) });
     setTimeout(tick, 200);
   };
   tick();
 }
+
+// ---------- הדגמה: איך להחזיק את הטלפון ----------
+function showHowto() { $('howto').hidden = false; }
+$('btn-howto').onclick = showHowto;
+$('btn-howto-calib').onclick = showHowto;
+$('btn-howto-ok').onclick = () => {
+  $('howto').hidden = true;
+  try { localStorage.setItem('vm-howto', '1'); } catch { /* */ }
+};
 
 $('calib-slider').oninput = () => {
   const v = parseFloat($('calib-slider').value);
