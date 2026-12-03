@@ -36,10 +36,20 @@ function projector(view, W, H, ppd) {
 }
 const lerpAngle = (a, b, t) => a + wrap180(b - a) * t;
 
+// כמה מטרים הצידה הכדור מגיע אל השותף: הכדור ממשיך בכיוון החבטה (מעט מרוכך) לאורך המרחק ביניהם.
+function lateralAt(D, yaw) {
+  return Math.max(0.3, D - 2 * HIT_PLANE) * Math.tan(clamp(yaw * 0.9, -60, 60) * D2R);
+}
+
 // נקודת ההגעה אצל המקבל (במערכת שלו), לפי כיוון החבטה של החובט.
 // השחקנים עומדים פנים אל פנים: ימינה אצל החובט = שמאלה אצל המקבל.
-function arrival(yaw, pitch) {
-  return { ty: clamp(-yaw * 0.9, -40, 40), tp: clamp((pitch - LIFT) * 0.8, -25, 30) };
+// הזווית נמדדת כאילו המקבל תופס את הכדור במרחק הושטה + צעד (REACH_DIST) – כך כדור שהגיע
+// רחוק הצידה עדיין בהישג יד, אבל ברור לשני השחקנים לאיזה צד הוא הלך.
+function arrival(yaw, pitch, D) {
+  return {
+    ty: clamp(-Math.atan2(lateralAt(D, yaw), REACH_DIST) * R2D, -40, 40),
+    tp: clamp((pitch - LIFT) * 0.8, -25, 30),
+  };
 }
 
 // hitRadius: גודל אזור הפגיעה (מעלות); window: חלון הזמן לחבטה (חלק מזמן המעוף);
@@ -62,6 +72,7 @@ const NET_HALF = 2.5;              // חצי רוחב הרשת
 const HAND_Z = -0.15;              // גובה נקודת החבטה ביחס לעיניים (בערך גובה החזה)
 const PITCH_MIN_DUO = -40;         // בשני שחקנים – חבטה נמוכה נעצרת ברשת
 const WALL_REACH = 1.2;   // הכדור שחוזר מהקיר נמדד כאילו נתפס במרחק זה (כולל צעד לצד)
+const REACH_DIST = WALL_REACH;   // אותו עיקרון לכדור שמגיע מהשותף
 const WALL_SLOW = 1.15;   // הכדור מאבד מעט מהירות בפגיעה בקיר
 
 // ---- כדרור על הרצפה ----
@@ -205,8 +216,8 @@ export class Game {
       // מול קיר: הכיוון נקבע לפי זווית המחבט (לאן הטלפון מכוון), ועוד הסטייה מנקודת הפגיעה
       dir = { yaw: aim.yaw * 0.6 + dy * 0.7 + timing * 0.4 + rand(-1, 1), pitch: aim.pitch * 0.4 + dp * 0.6 + LIFT };
     } else {
-      // מול שותף: כיוון ההחזרה תלוי בדיוק הפגיעה ובתזמון (בסלחנות, כדי שלא ייצא בקלות מהתחום)
-      dir = { yaw: dy * 1.0 + timing * 0.5 + rand(-1, 1), pitch: dp * 0.8 + LIFT + rand(-1, 1) };
+      // מול שותף: הכדור הולך לכיוון שהמחבט (הטלפון) מצביע אליו, עם תיקון קטן לפי דיוק הפגיעה והתזמון
+      dir = { yaw: aim.yaw * 0.7 + dy * 0.5 + timing * 0.4 + rand(-1, 1), pitch: dp * 0.8 + LIFT + rand(-1, 1) };
     }
     this.hitBall(dir, power, { x: pos.x, z: pos.z }, aim);
   }
@@ -252,10 +263,10 @@ export class Game {
     }
 
     const T = clamp(0.5 + (this.dist / speed) * 1.6, 0.9, 2.8);
-    const { ty, tp } = arrival(dir.yaw, dir.pitch);
+    const { tp } = arrival(dir.yaw, dir.pitch, this.span);
     this.ball = {
       ...base, T: T * 1000, yaw: dir.yaw, pitch: dir.pitch, speed,
-      ex: -HIT_PLANE * Math.tan(ty * D2R),   // היעד במערכת שלי (תמונת מראה של מה שהשותף יראה)
+      ex: lateralAt(this.span, dir.yaw),     // הכדור ממשיך בכיוון החבטה עד השותף
       ez: HIT_PLANE * Math.tan(tp * D2R),
     };
     this.send({ t: 'ball', yaw: dir.yaw, pitch: dir.pitch, sx: strike.x, sz: strike.z, T, speed, rally: this.S.rally });
@@ -280,7 +291,7 @@ export class Game {
   receiveBall(m) {
     this.S.rally = m.rally;
     this.startIncoming({
-      ...arrival(m.yaw, m.pitch),
+      ...arrival(m.yaw, m.pitch, this.span),
       sx: -(m.sx || 0),                                    // נקודת הפגיעה אצלו, בתמונת מראה
       sz: m.sz || 0,
       T: m.T,                                              // בשניות
