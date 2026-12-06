@@ -7,6 +7,8 @@ export const Sensors = {
   roll: 0,                      // הטיית הטלפון סביב ציר המצלמה: חיובי = החלק העליון נוטה ימינה
   beta: 0, gamma: 0,            // הזוויות הגולמיות של הדפדפן (לכדרור, כשהטלפון שטוח)
   refHeading: 0, refElev: 0,    // כיוון הייחוס – לעבר השחקן השני (נקבע בכיול)
+  // בחלק מהטלפונים חיישן הכיוון מדווח סיבוב בסימן הפוך. ‎-1 = הפוך (נקבע בבדיקה מול המצלמה, ונשמר)
+  yawSign: (() => { try { return localStorage.getItem('vm-yawsign') === '-1' ? -1 : 1; } catch { return 1; } })(),
   hasOrientation: false,
   hasMotion: false,
   // מקור הכיוון: ג'ירו בלבד נסחף לאט עם הזמן. לכן מעדיפים כיוון מוחלט (מצפן):
@@ -76,7 +78,7 @@ export const Sensors = {
     const x = -ca * sg - sa * sb * cg;   // מזרח
     const y = -sa * sg + ca * sb * cg;   // צפון
     const z = -cb * cg;                  // מעלה
-    let heading = Math.atan2(x, y) * R2D;   // 0 = צפון, עם כיוון השעון
+    let heading = this.yawSign * Math.atan2(x, y) * R2D;   // 0 = צפון, עם כיוון השעון (אחרי תיקון סימן)
     const elev = Math.asin(Math.max(-1, Math.min(1, z))) * R2D;
     // אייפון: תיקון הסחיפה לפי המצפן (רק כשהטלפון כמעט זקוף והמצפן מדויק מספיק)
     if (!isAbsolute && e.webkitCompassHeading != null && Math.abs(elev) < 50 &&
@@ -137,6 +139,16 @@ export const Sensors = {
 
   // תיקון קטן של כיוון הייחוס (למשל כשזיהוי התמונה מראה שהשותף לא באמצע)
   nudge(deg) { this.refHeading = wrap180(this.refHeading + deg); },
+
+  // הפיכת סימן הכיוון (כשהבדיקה מול המצלמה מראה שהחיישן הפוך). הכיוון הנוכחי והייחוס נשמרים.
+  flipYaw() {
+    this.yawSign = -this.yawSign;
+    this.heading = -this.heading;
+    this.refHeading = -this.refHeading;
+    this.compass = false; this.compassOffset = 0;   // תיקון המצפן יתחיל מחדש במוסכמה החדשה
+    this.history = [];
+    try { localStorage.setItem('vm-yawsign', String(this.yawSign)); } catch { /* */ }
+  },
 
   source() {
     // מחזיר מפתח; התרגום ב‑strings.js תחת src.*

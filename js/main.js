@@ -6,6 +6,7 @@ import { Sfx } from './sfx.js?v=dev';
 import { t, setLang, getLang, applyToPage, LANGS } from './i18n.js?v=dev';
 import { View } from './view.js?v=dev';
 import { VERSION } from './version.js?v=dev';
+import { FlowCheck } from './flowcheck.js?v=dev';
 
 const $ = (id) => document.getElementById(id);
 const video = $('cam');
@@ -349,6 +350,7 @@ function goCalibrate() {
   $('calib-slider-val').textContent = meters($('calib-slider').value);
   if (!solo && Camera.stream) runDetection();
   showSensorReadout();
+  runDirectionCheck();
   // בפעם הראשונה – הדגמה איך להחזיק את הטלפון
   let seen = false;
   try { seen = localStorage.getItem('vm-howto') === '1'; } catch { /* */ }
@@ -367,6 +369,27 @@ function showSensorReadout() {
     $('calib-sensor').textContent =
       t('calib.sensor', { yaw: a.yaw.toFixed(0), roll: (a.roll || 0).toFixed(0), src: t('src.' + Sensors.source()) });
     setTimeout(tick, 200);
+  };
+  tick();
+}
+
+// ---------- בדיקת כיוון החיישן מול המצלמה ----------
+// בחלק מהטלפונים חיישן הכיוון מדווח סיבוב בסימן הפוך – ואז כדור שנחבט ימינה מגיע לשותף מהצד הלא נכון.
+// בזמן הכיול משווים את תזוזת התמונה לשינוי שהחיישן מדווח, והופכים את הסימן אם צריך.
+function runDirectionCheck() {
+  FlowCheck.reset();
+  const line = $('calib-dir');
+  if (!Camera.stream || !Sensors.hasOrientation) { line.hidden = true; return; }
+  line.hidden = false;
+  line.textContent = t('dir.checking');
+  const tick = () => {
+    if (!$('scr-calib').classList.contains('active')) return;
+    if (Camera.ready()) {
+      const res = FlowCheck.step(video, Sensors.aim().yaw, Camera.focalPx() * Math.PI / 180);
+      if (res === 'inverted') { Sensors.flipYaw(); line.textContent = t('dir.flipped'); return; }
+      if (res === 'ok') { line.textContent = t('dir.ok'); return; }
+    }
+    setTimeout(tick, 120);
   };
   tick();
 }
