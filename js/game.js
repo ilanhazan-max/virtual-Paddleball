@@ -52,12 +52,14 @@ function arrival(yaw, pitch, D) {
   };
 }
 
-// hitRadius: גודל אזור הפגיעה (מעלות); window: חלון הזמן לחבטה (חלק מזמן המעוף);
+// racket: רדיוס המטקה על המסך, כחלק מרוחב המסך – זהה בכל הטלפונים (אזור הפגיעה במעלות נגזר ממנו,
+//         כך שמה שרואים על המסך הוא מה שאפשר לפגוע בו, באייפון ובאנדרואיד כאחד);
+// hitRadius: גודל אזור הפגיעה (מעלות) – משמש רק לכדרור; window: חלון הזמן לחבטה (חלק מזמן המעוף);
 // slow: מהירות ההילוך האיטי כשהכדור מתקרב (1 = בלי האטה)
 export const LEVELS = {
-  easy:   { hitRadius: 26, window: [0.4, 1.4],  speedMul: 0.75, slow: 0.5 },
-  normal: { hitRadius: 20, window: [0.5, 1.3],  speedMul: 0.9,  slow: 0.65 },
-  hard:   { hitRadius: 13, window: [0.7, 1.15], speedMul: 1.2,  slow: 0.85 },
+  easy:   { racket: 0.76, hitRadius: 26, window: [0.4, 1.4],  speedMul: 0.75, slow: 0.5 },
+  normal: { racket: 0.58, hitRadius: 20, window: [0.5, 1.3],  speedMul: 0.9,  slow: 0.65 },
+  hard:   { racket: 0.38, hitRadius: 13, window: [0.7, 1.15], speedMul: 1.2,  slow: 0.85 },
 };
 const SLOW_FROM = 0.55;
 const STALL_MS = 9000;    // שני השחקנים "מחכים" זמן רב בלי שקורה דבר – מסנכרנים מחדש   // מאיזה חלק של המעוף מתחיל ההילוך האיטי
@@ -213,7 +215,7 @@ export class Game {
     const rp = racketPoint(aim);                // ראש המחבט, כולל הטיית הטלפון
     const dy = wrap180(rp.yaw - pos.yaw), dp = rp.pitch - pos.pitch;
     const err = Math.hypot(dy, dp);
-    if (err > this.level.hitRadius) { this.fault(this.me, 'miss'); return; }
+    if (err > this.hitDeg()) { this.fault(this.me, 'miss'); return; }
     const timing = (p - 0.95) * 30;
     let dir;
     if (this.solo) {
@@ -322,6 +324,14 @@ export class Game {
     }
     else if (m.t === 'resyncReq') { if (this.me === 'A') this.resync(); }
     else if (m.t === 'resync') this.applyResync(m.S);
+  }
+
+  // עצירה זמנית (הקשר עם השותף נותק): בלי כדור, בלי טיימרים – ממתינים לסנכרון אחרי ההתחברות מחדש
+  pause() {
+    this.timers.forEach(clearTimeout); this.timers = [];
+    this.ball = null; this.waiting = null;
+    this.phase = 'paused';
+    this.say('', '');
   }
 
   // ---------- סנכרון מחדש ----------
@@ -465,6 +475,11 @@ export class Game {
     Sfx.serve();
     this.say(t('g.dribble'), t('g.dribbleHint'));
     this.updateHUD();
+  }
+
+  // אזור הפגיעה במעלות: גודל המטקה על המסך (חלק קבוע מרוחב המסך) מחולק בקנה המידה של המצלמה
+  hitDeg() {
+    return clamp(this.level.racket * View.w() / Camera.pxPerDeg(innerWidth, innerHeight), 8, 40);
   }
 
   dribbleCatchR() { return 0.14 * (this.level.hitRadius / 15); }
@@ -634,12 +649,12 @@ export class Game {
       const p = b.p;
       const pos = this.inPos(b, Math.min(p, 1.05));
       const err = Math.hypot(wrap180(rp.yaw - pos.yaw), rp.pitch - pos.pitch);
-      hot = p > this.level.window[0] - 0.1 && err < this.level.hitRadius;
+      hot = p > this.level.window[0] - 0.1 && err < this.hitDeg();
       if (hot && !b.locked) { b.locked = true; vibrate(30); Sfx.lock(); }   // "נעילה": המחבט על הכדור
-      if (!hot && err > this.level.hitRadius * 1.3) b.locked = false;
+      if (!hot && err > this.hitDeg() * 1.3) b.locked = false;
     }
     const rs = proj(rp.yaw, rp.pitch);         // הטיה מזיזה את המחבט על המסך לצד ההטיה
-    this.drawRacket(rs.x, rs.y, this.level.hitRadius * ppd, hot);
+    this.drawRacket(rs.x, rs.y, this.hitDeg() * ppd, hot);
 
     if (this.phase === 'serve') {
       const bob = Math.sin(now / 280) * 5;

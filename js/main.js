@@ -96,7 +96,67 @@ async function prepareDevice() {
   try { if ('wakeLock' in navigator) app.wakeLock = await navigator.wakeLock.request('screen'); } catch { /* */ }
 }
 
+// ---------- התחברות מחדש באמצע משחק ----------
+// אייפון (ולפעמים גם רשת לא יציבה) מנתק את החיבור כשהמסך כבה לרגע או כשעוברים לאפליקציה אחרת.
+// במקום לחזור למסך הראשי: עוצרים את המשחק, השחקן השני מתחבר שוב לאותו קוד, והשחקן הראשי מחכה.
+// כשהחיבור חוזר – השחקן הראשי שולח את מצב המשחק (ניקוד, כדורים, מי מגיש) וממשיכים מהגשה.
+const RECONNECT_MS = 60000;
+
+function startReconnect() {
+  if (app.reconnecting || !app.game) return;
+  app.reconnecting = true;
+  app.game.pause();
+  $('reconn-text').textContent = t(app.mode === 'host' ? 'reconn.waitPartner' : 'reconn.trying');
+  $('reconn').hidden = false;
+  app.reconnDeadline = Date.now() + RECONNECT_MS;
+  clearTimeout(app.reconnTimer);
+  app.reconnTimer = setTimeout(() => {
+    if (!app.reconnecting) return;
+    toast(t('reconn.failed'), 5000);
+    goHome();
+  }, RECONNECT_MS);
+  if (app.mode === 'guest') guestRejoin();
+}
+
+async function guestRejoin() {
+  while (app.reconnecting && Date.now() < app.reconnDeadline) {
+    if (app.net) { app.net.onClose = () => {}; app.net.close(); }
+    const net = new Net();
+    setupNet(net);
+    try {
+      await net.join(app.joinCode);
+      if (app.net === net && app.reconnecting) reconnected();
+      return;
+    } catch (e) {
+      console.warn('rejoin', e);
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+  }
+}
+
+function reconnected() {
+  if (!app.game) return;
+  app.reconnecting = false;
+  clearTimeout(app.reconnTimer);
+  $('reconn').hidden = true;
+  app.game.net = app.net;
+  app.net.send({ t: 'hello', v: VERSION });
+  toast(t('reconn.ok'), 3000);
+  if (app.mode === 'host') app.game.resync();   // השחקן הראשי קובע את מצב המשחק
+}
+
+$('btn-reconn-exit').onclick = () => goHome();
+
+// חזרה לאפליקציה (אחרי שהמסך כבה או עברנו לאפליקציה אחרת): אם החיבור נפל – מתחברים מחדש מיד
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible' || !app.game || app.mode === 'solo') return;
+  if (!app.net || !app.net.connected) startReconnect();
+});
+
 function resetSession() {
+  app.reconnecting = false;
+  clearTimeout(app.reconnTimer);
+  $('reconn').hidden = true;
   stopCalibration();
   app.scanning = false;
   if (app.game) { app.game.destroy(); app.game = null; }
@@ -114,12 +174,10 @@ function goHome() {
 function setupNet(net) {
   app.net = net;
   net.onMessage = (m) => route(m);
+  if (app.game) app.game.net = net;       // התחברות מחדש באמצע משחק – המשחק ממשיך עם החיבור החדש
   net.onClose = () => {
-    if (app.game) {                       // באמצע משחק – חוזרים למסך הראשי
-      toast(t('toast.lost'));
-      goHome();
-      return;
-    }
+    if (app.net !== net) return;          // חיבור ישן שהוחלף
+    if (app.game) { startReconnect(); return; }   // באמצע משחק – מתחברים מחדש, בלי לאבד את המשחק
     // לפני תחילת המשחק: לא מבטלים את המשחק שנוצר
     stopCalibration();
     clearOverlay();
@@ -181,6 +239,7 @@ $('btn-host').onclick = async () => {
   const net = new Net();
   setupNet(net);
   net.onOpen = () => {
+    if (app.game) { reconnected(); return; }     // השותף חזר באמצע משחק
     toast(t('toast.joined') + (net.via === 'relay' ? ' · ' + t('toast.viaRelay') : ''), 4000);
     net.send({ t: 'hello', v: VERSION });          // בדיקה ששני הטלפונים מריצים אותה גרסה
     goCalibrate();
