@@ -112,6 +112,10 @@ export class Game {
     this.S = null;
     this.timers = [];
     this.alive = true;
+    this._seenAt = 0;            // מתי השותף זוהה לאחרונה במצלמה (לחץ ולנעילה)
+    this._partnerHead = null;    // כיוון הראש של השותף (לציור החץ)
+    this._arrowPos = null;
+    if (!solo && Camera.stream) Vision.load().catch(() => {});   // העיגון לשותף צריך את מודל הזיהוי
     this.drib = null;           // מצב כדרור
     this.dribBest = 0;
     this._downSince = 0;
@@ -400,8 +404,10 @@ export class Game {
   // ---------- עיגון לשותף ----------
   // חיישן הכיוון של הטלפון נסחף לאט. כשהשותף נראה במצלמה, מודדים איפה הוא באמת
   // ומתקנים בהדרגה את כיוון הייחוס, כך ש"לכיוון השותף" במשחק = לכיוון השותף במציאות.
-  async anchorToPartner() {
+  // force: לחיצה על 🎯 – נעילה מלאה על השותף שזוהה, גם אם רחוק מהמרכז
+  async anchorToPartner(force = false) {
     this._detecting = true;
+    let locked = false;
     try {
       const aim = Sensors.aim();
       // מחפשים את האדם שנמצא בכיוון שבו השותף אמור להיות (כיוון 0) – לא סתם את הגדול ביותר בתמונה
@@ -409,24 +415,45 @@ export class Game {
       const ev = View.toViewport(exp.x, exp.y);
       const person = await Vision.detectPerson(Camera.video, Camera.toVideo(ev.x, ev.y), this._partnerBox);
       if (person) this._partnerBox = person.bbox;
-      if (person && person.score > 0.6) {
+      if (person && person.score > 0.55) {
         const { W, H } = this;
+        const ppd = Camera.pxPerDeg(innerWidth, innerHeight);
         const { s, ox, oy } = Camera.coverTransform(innerWidth, innerHeight);   // הווידאו ממלא את המסך האמיתי
         const [x, y, w, h] = person.bbox;
-        const c = View.fromViewport((x + w / 2) * s + ox, (y + h * 0.4) * s + oy);
-        const X = c.x - W / 2, Y = c.y - H / 2;
-        const r = (aim.roll || 0) * D2R;
-        const dx = X * Math.cos(r) - Y * Math.sin(r);          // ביטול הסיבוב של התמונה בהטיה
-        const partnerYaw = aim.yaw + dx / Camera.pxPerDeg(innerWidth, innerHeight);
-        if (Math.abs(partnerYaw) < 30) {
-          Sensors.nudge(partnerYaw * 0.3);
-          this.anchorErr = partnerYaw;
+        const r = (aim.roll || 0) * D2R, cr = Math.cos(r), sr = Math.sin(r);
+        // נקודה בתמונה -> כיוון בעולם (ביטול הסיבוב של התמונה בהטיה)
+        const toAngles = (vx, vy) => {
+          const c = View.fromViewport(vx * s + ox, vy * s + oy), X = c.x - W / 2, Y = c.y - H / 2;
+          return { yaw: aim.yaw + (X * cr - Y * sr) / ppd, pitch: aim.pitch - (X * sr + Y * cr) / ppd };
+        };
+        const partnerYaw = toAngles(x + w / 2, y + h * 0.4).yaw;
+        const head = toAngles(x + w / 2, y);
+        // ברגעים "רגועים" (הגשה, המתנה להגשה, אחרי פסילה) – השותף מול המצלמה, ונועלים עליו כמעט לגמרי.
+        // באמצע ראלי – תיקון עדין, כדי שהתמונה לא תקפוץ.
+        const calm = force || ['serve', 'waitServe', 'fault', 'idle'].includes(this.phase);
+        const limit = force ? 60 : calm ? 45 : 30, k = force ? 1 : calm ? 0.8 : 0.3;
+        if (Math.abs(partnerYaw) < limit) {
+          Sensors.nudge(partnerYaw * k);
+          this.anchorErr = partnerYaw * (1 - k);
+          this._partnerHead = { yaw: head.yaw - partnerYaw * k, pitch: head.pitch };
+          this._seenAt = performance.now();
+          locked = true;
         }
       }
     } catch (e) { console.warn(e); }
     this._detecting = false;
     this._lastDetect = performance.now();
+    return locked;
   }
+
+  // לחיצה על 🎯 במשחק זוגי: נעילה על השותף אם הוא נראה במצלמה
+  async lockOnPartner() {
+    if (this.solo || !Vision.model || !Camera.ready()) return false;
+    while (this._detecting) await new Promise((r) => setTimeout(r, 30));
+    return this.anchorToPartner(true);
+  }
+
+  partnerSeen(ms = 2000) { return performance.now() - this._seenAt < ms; }
 
   // ---------- כדרור על הרצפה (שחקן יחיד) ----------
   // מכוונים את המצלמה לרצפה, והטלפון הופך למחבט שמעל הכדור.
@@ -564,7 +591,7 @@ export class Game {
       if ((this.phase === 'dribble' || this.phase === 'dribbleWait') && elev > DRIB.UP) this.exitDribble();
       if (this.phase === 'dribble') this.stepDribble(dt);
     }
-    if (!this.solo && !this._detecting && now - this._lastDetect > 600 && Vision.model && Camera.ready()) {
+    if (!this.solo && !this._detecting && now - this._lastDetect > 500 && Vision.model && Camera.ready()) {
       this.anchorToPartner();
     }
     this.checkStall(now);
@@ -596,7 +623,11 @@ export class Game {
 
     if (this.phase === 'dribble' || this.phase === 'dribbleWait') { this.drawDribble(ppd, radius); return; }
     if (this.solo) this.drawWall(proj, now);
-    else this.drawNet(proj);
+    else {
+      this.drawNet(proj);
+      this.drawPartnerArrow(proj, now);
+    }
+    if (this.hud.recenter) this.hud.recenter.classList.toggle('locked', !this.solo && this.partnerSeen());
 
     let hot = false;
     if (b && b.kind === 'in') {
@@ -690,6 +721,24 @@ export class Game {
       const pos = this.outPos(b, p), s = vproj(pos.yaw, pos.pitch);
       this.drawBall(s.x, s.y, radius(pos.d));
     }
+  }
+
+  // חץ צהוב מעל ראש השותף – מראה שהמשחק "רואה" אותו ומעוגן אליו
+  drawPartnerArrow(proj, now) {
+    const h = this._partnerHead;
+    if (!h || !this.partnerSeen(1200)) { this._arrowPos = null; return; }
+    const tg = proj(h.yaw, h.pitch);
+    this._arrowPos = this._arrowPos
+      ? { x: this._arrowPos.x + (tg.x - this._arrowPos.x) * 0.3, y: this._arrowPos.y + (tg.y - this._arrowPos.y) * 0.3 }
+      : tg;
+    const { ctx } = this, x = this._arrowPos.x, tipY = Math.max(48, this._arrowPos.y - 8) + Math.sin(now / 220) * 4;
+    ctx.save();
+    ctx.translate(x, tipY);
+    ctx.fillStyle = '#ffd23f'; ctx.strokeStyle = '#00000099'; ctx.lineWidth = 2; ctx.shadowColor = '#000'; ctx.shadowBlur = 6;
+    ctx.beginPath();
+    ctx.moveTo(0, 0); ctx.lineTo(-11, -14); ctx.lineTo(-4, -14); ctx.lineTo(-4, -27); ctx.lineTo(4, -27); ctx.lineTo(4, -14); ctx.lineTo(11, -14); ctx.closePath();
+    ctx.fill(); ctx.stroke();
+    ctx.restore();
   }
 
   // רשת וירטואלית בגובה מטר, באמצע בין השחקנים

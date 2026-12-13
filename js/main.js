@@ -217,8 +217,10 @@ $('btn-join-manual').onclick = () => {
 document.querySelectorAll('.back').forEach((b) => (b.onclick = goHome));
 $('btn-quit').onclick = goHome;
 // איפוס כיוון ידני: מכוונים אל השותף (או הקיר) ולוחצים
-$('btn-recenter').onclick = (e) => {
+// במשחק זוגי: אם השותף נראה במצלמה – נועלים עליו (גם אם הוא לא בדיוק במרכז)
+$('btn-recenter').onclick = async (e) => {
   e.stopPropagation();
+  if (app.game && app.mode !== 'solo' && await app.game.lockOnPartner()) { toast(t('toast.lockedPartner')); return; }
   Sensors.calibrate();
   toast(t(app.mode === 'solo' ? 'toast.recenterSolo' : 'toast.recenterDuo'));
 };
@@ -536,7 +538,7 @@ function startGame(S, dist, settings) {
     canvas: overlay,
     hud: {
       me: $('hud-me'), opp: $('hud-opp'), rally: $('hud-rally'), best: $('hud-best'),
-      msg: $('msg'), sub: $('msg-sub'), meName: $('hud-me-name'), oppName: $('hud-opp-name'),
+      msg: $('msg'), sub: $('msg-sub'), meName: $('hud-me-name'), oppName: $('hud-opp-name'), recenter: $('btn-recenter'),
     },
     net: app.net,
     me: app.me,
