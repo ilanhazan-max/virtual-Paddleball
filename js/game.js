@@ -15,7 +15,8 @@ const BALL_R = 0.045;     // רדיוס תצוגה של הכדור (מוגדל �
 const ARC = 0.5;          // גובה קשת המעוף (מטר)
 const PITCH_MIN = -15, PITCH_MAX = 45;
 const MIN_DIST = 1.5;     // מרחק מינימלי לחישוב המסלול
-const REACH = 30;         // "אורך" המחבט במעלות: הטיית הטלפון מזיזה את ראש המחבט לצדדים
+const REACH = 10;         // "אורך" המחבט במעלות: הטיית הטלפון מזיזה את ראש המחבט לצדדים (תיקון קטן בלבד –
+                          // לכדור רחוק בצד צריך להניף את היד ולסובב את הטלפון אליו)
 const ROLL_DEADZONE = 4;  // הטיה קטנה מזו נחשבת כטלפון ישר
 
 // ראש המחבט נע סביב היד, כמו מטקה אמיתית: הטיה ימינה מזיזה אותו ימינה (ומעט למטה).
@@ -41,13 +42,14 @@ function lateralAt(D, yaw) {
   return Math.max(0.3, D - 2 * HIT_PLANE) * Math.tan(clamp(yaw * 0.9, -60, 60) * D2R);
 }
 
-// נקודת ההגעה אצל המקבל (במערכת שלו), לפי כיוון החבטה של החובט.
+// נקודת ההגעה אצל המקבל (במערכת שלו), לפי כיוון החבטה של החובט ונקודת הפגיעה שלו (sx).
+// הכדור יוצא מהמטקה וממשיך בקו ישר בכיוון החבטה, כך שהסטייה הכוללת הצידה היא sx + lateralAt.
 // השחקנים עומדים פנים אל פנים: ימינה אצל החובט = שמאלה אצל המקבל.
 // הזווית נמדדת כאילו המקבל תופס את הכדור במרחק הושטה + צעד (REACH_DIST) – כך כדור שהגיע
 // רחוק הצידה עדיין בהישג יד, אבל ברור לשני השחקנים לאיזה צד הוא הלך.
-function arrival(yaw, pitch, D) {
+function arrival(yaw, pitch, D, sx = 0) {
   return {
-    ty: clamp(-Math.atan2(lateralAt(D, yaw), REACH_DIST) * R2D, -40, 40),
+    ty: clamp(-Math.atan2(sx + lateralAt(D, yaw), REACH_DIST) * R2D, -45, 45),
     tp: clamp((pitch - LIFT) * 0.8, -25, 30),
   };
 }
@@ -74,7 +76,7 @@ const NET_HALF = 2.5;              // חצי רוחב הרשת
 const HAND_Z = -0.15;              // גובה נקודת החבטה ביחס לעיניים (בערך גובה החזה)
 const PITCH_MIN_DUO = -40;         // בשני שחקנים – חבטה נמוכה נעצרת ברשת
 const WALL_REACH = 1.2;   // הכדור שחוזר מהקיר נמדד כאילו נתפס במרחק זה (כולל צעד לצד)
-const REACH_DIST = WALL_REACH;   // אותו עיקרון לכדור שמגיע מהשותף
+const REACH_DIST = 1.0;   // לכדור שמגיע מהשותף: זווית רחבה מהטיית הטלפון – כדי להגיע אליו מניפים את היד
 const WALL_SLOW = 1.15;   // הכדור מאבד מעט מהירות בפגיעה בקיר
 
 // ---- כדרור על הרצפה ----
@@ -198,9 +200,10 @@ export class Game {
     if (!this.alive) return;
     if (this.phase === 'dribble') { this.dribbleSwing(power); return; }
     if (this.phase === 'serve') {
-      // בהגשה הכדור יוצא מקו האמצע שמולך (לכיוון השותף) ונוטה לצד שאליו כיוונת,
-      // כך שהתנועה שהחובט רואה תואמת את הצד שבו הכדור יגיע לשותף.
-      const strike = { x: 0, z: HAND_Z };
+      // בהגשה הכדור יוצא מהמטקה (שם הוא מוצג לפני החבטה) וממשיך בקו ישר בכיוון החבטה
+      const rp = racketPoint(aim);
+      const strike = this.solo ? { x: 0, z: HAND_Z }
+        : { x: HIT_PLANE * Math.tan(rp.yaw * D2R), z: HIT_PLANE * Math.tan(rp.pitch * D2R) };
       this.hitBall({ yaw: aim.yaw, pitch: aim.pitch + LIFT }, power, strike, aim);
       return;
     }
@@ -222,8 +225,11 @@ export class Game {
       // מול קיר: הכיוון נקבע לפי זווית המחבט (לאן הטלפון מכוון), ועוד הסטייה מנקודת הפגיעה
       dir = { yaw: aim.yaw * 0.6 + dy * 0.7 + timing * 0.4 + rand(-1, 1), pitch: aim.pitch * 0.4 + dp * 0.6 + LIFT };
     } else {
-      // מול שותף: הכדור הולך לכיוון שהמחבט (הטלפון) מצביע אליו, עם תיקון קטן לפי דיוק הפגיעה והתזמון
-      dir = { yaw: aim.yaw * 0.7 + dy * 0.5 + timing * 0.4 + rand(-1, 1), pitch: dp * 0.8 + LIFT + rand(-1, 1) };
+      // מול שותף: הכיוון נקבע ביחס לכדור – מכוונים "דרך" הכדור לאן שרוצים לשלוח אותו.
+      // פגיעה ישרה בכדור שבא מהצד מחזירה אותו כמעט אל מול השותף (ולא מרחיבה את הזווית עוד ועוד);
+      // בכדור שמגיע מהמרכז – הכדור הולך לאן שמכוונים.
+      // dy: כמה ראש המטקה (כולל ההטיה) "עובר" את הכדור; aim.yaw: לאן פני המטקה מכוונות
+      dir = { yaw: dy * 0.8 + aim.yaw * 0.2 + timing * 0.4 + rand(-1, 1), pitch: dp * 0.8 + LIFT + rand(-1, 1) };
     }
     this.hitBall(dir, power, { x: pos.x, z: pos.z }, aim);
   }
@@ -272,7 +278,7 @@ export class Game {
     const { tp } = arrival(dir.yaw, dir.pitch, this.span);
     this.ball = {
       ...base, T: T * 1000, yaw: dir.yaw, pitch: dir.pitch, speed,
-      ex: lateralAt(this.span, dir.yaw),     // הכדור ממשיך בכיוון החבטה עד השותף
+      ex: strike.x + lateralAt(this.span, dir.yaw),   // מנקודת הפגיעה, בקו ישר בכיוון החבטה, עד השותף
       ez: HIT_PLANE * Math.tan(tp * D2R),
     };
     this.send({ t: 'ball', yaw: dir.yaw, pitch: dir.pitch, sx: strike.x, sz: strike.z, T, speed, rally: this.S.rally });
@@ -297,7 +303,7 @@ export class Game {
   receiveBall(m) {
     this.S.rally = m.rally;
     this.startIncoming({
-      ...arrival(m.yaw, m.pitch, this.span),
+      ...arrival(m.yaw, m.pitch, this.span, m.sx || 0),
       sx: -(m.sx || 0),                                    // נקודת הפגיעה אצלו, בתמונת מראה
       sz: m.sz || 0,
       T: m.T,                                              // בשניות
