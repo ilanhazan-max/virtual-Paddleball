@@ -46,7 +46,7 @@ function toast(text, ms = 2600) {
 
 function readSettings() {
   return {
-    balls: clamp(parseInt($('set-balls').value, 10) || 10, 1, 30),
+    balls: clamp(parseInt($('set-balls').value, 10) || 5, 1, 30),
     level: $('set-level').value,
     bounds: parseInt($('set-bounds').value, 10),
     sens: parseInt($('set-sens').value, 10),
