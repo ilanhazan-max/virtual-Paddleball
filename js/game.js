@@ -12,9 +12,7 @@ const rand = (a, b) => a + Math.random() * (b - a);
 const LIFT = 8;           // הגבהה טבעית של החבטה (מעלות)
 const HIT_PLANE = 0.55;   // מרחק נקודת החבטה מהגוף (מטר)
 const BALL_R = 0.045;     // רדיוס תצוגה של הכדור (מוגדל מעט לנראות)
-const ARC = 0.12;         // גובה קשת המעוף (מטר) – כדור מטקות טס כמעט ישר
-// חבטה כלפי מעלה נותנת כדור גבוה יותר (לוב); שני הטלפונים מחשבים את אותה קשת (נשלחת בהודעה)
-const arcFor = (pitch) => clamp(ARC + Math.max(0, pitch - LIFT - 5) * 0.025, ARC, 0.7);
+const ARC = 0.5;          // גובה קשת המעוף (מטר)
 const PITCH_MIN = -15, PITCH_MAX = 45;
 const MIN_DIST = 1.5;     // מרחק מינימלי לחישוב המסלול
 const REACH = 10;         // "אורך" המחבט במעלות: הטיית הטלפון מזיזה את ראש המחבט לצדדים (תיקון קטן בלבד –
@@ -37,6 +35,7 @@ function projector(view, W, H, ppd) {
     return { x: W / 2 + dx * c + dy * s, y: H / 2 - dx * s + dy * c };
   };
 }
+const lerpAngle = (a, b, t) => a + wrap180(b - a) * t;
 
 // כמה מטרים הצידה הכדור מגיע אל השותף: הכדור ממשיך בכיוון החבטה (מעט מרוכך) לאורך המרחק ביניהם.
 function lateralAt(D, yaw) {
@@ -270,7 +269,7 @@ export class Game {
       const T = clamp(0.35 + (leg / speed) * 1.6, 0.6, 1.8);
       const ex = strike.x + leg * Math.tan(dir.yaw * D2R);
       const ez = clamp(strike.z + leg * Math.tan((dir.pitch - LIFT) * D2R), -EYE_H + 0.2, 1.5);
-      this.ball = { ...base, T: T * 1000, yaw: dir.yaw, pitch: dir.pitch, speed, ex, ez, arc: arcFor(dir.pitch) };
+      this.ball = { ...base, T: T * 1000, yaw: dir.yaw, pitch: dir.pitch, speed, ex, ez };
       this.later(() => this.wallBounce(this.ball && this.ball.kind === 'out' ? this.ball : { ...base, yaw: dir.yaw, pitch: dir.pitch, ex, ez, T: T * 1000 }), T * 1000);
       return;
     }
@@ -278,11 +277,11 @@ export class Game {
     const T = clamp(0.5 + (this.dist / speed) * 1.6, 0.9, 2.8);
     const { tp } = arrival(dir.yaw, dir.pitch, this.span);
     this.ball = {
-      ...base, T: T * 1000, yaw: dir.yaw, pitch: dir.pitch, speed, arc: arcFor(dir.pitch),
+      ...base, T: T * 1000, yaw: dir.yaw, pitch: dir.pitch, speed,
       ex: strike.x + lateralAt(this.span, dir.yaw),   // מנקודת הפגיעה, בקו ישר בכיוון החבטה, עד השותף
       ez: HIT_PLANE * Math.tan(tp * D2R),
     };
-    this.send({ t: 'ball', yaw: dir.yaw, pitch: dir.pitch, sx: strike.x, sz: strike.z, T, speed, arc: this.ball.arc, rally: this.S.rally });
+    this.send({ t: 'ball', yaw: dir.yaw, pitch: dir.pitch, sx: strike.x, sz: strike.z, T, speed, rally: this.S.rally });
   }
 
   // פגיעה בקיר: זווית הפגיעה = זווית ההחזרה. הכדור ממשיך באותה נטייה הצידה,
@@ -298,7 +297,6 @@ export class Game {
       tp: clamp((shot.pitch - LIFT) * 0.6, -25, 30),
       sx: shot.ex, sz: shot.ez,
       T: (shot.T / 1000) * WALL_SLOW,
-      arc: shot.arc ?? ARC,
     });
   }
 
@@ -309,14 +307,13 @@ export class Game {
       sx: -(m.sx || 0),                                    // נקודת הפגיעה אצלו, בתמונת מראה
       sz: m.sz || 0,
       T: m.T,                                              // בשניות
-      arc: m.arc ?? ARC,                                   // אותה קשת כמו אצל החובט
     });
   }
 
-  startIncoming({ ty, tp, sx, sz, T, arc = ARC }) {
+  startIncoming({ ty, tp, sx, sz, T }) {
     // כדור הגיע – ביטול ההמתנה לפסילה הקודמת, אם עדיין לא הסתיימה
     clearTimeout(this._serveTimer); clearTimeout(this._newBallTimer);
-    this.ball = { kind: 'in', t0: performance.now(), T: T * 1000, ty, tp, sx, sz, arc, p: 0, locked: false };
+    this.ball = { kind: 'in', t0: performance.now(), T: T * 1000, ty, tp, sx, sz, p: 0, locked: false };
     this.phase = 'incoming';
     this.updateHUD();
     this.say('', '');
@@ -450,9 +447,7 @@ export class Game {
         // ברגעים "רגועים" (הגשה, המתנה להגשה, אחרי פסילה) – השותף מול המצלמה, ונועלים עליו כמעט לגמרי.
         // באמצע ראלי – תיקון עדין, כדי שהתמונה לא תקפוץ.
         const calm = force || ['serve', 'waitServe', 'fault', 'idle'].includes(this.phase);
-        // בזמן שכדור באוויר לא מזיזים את העולם הווירטואלי – אחרת הכדור נראה מתעקל לכיוון השותף
-        const inFlight = !force && (this.phase === 'outgoing' || this.phase === 'incoming');
-        const limit = force ? 60 : calm ? 45 : 30, k = force ? 1 : calm ? 0.8 : inFlight ? 0 : 0.3;
+        const limit = force ? 60 : calm ? 45 : 30, k = force ? 1 : calm ? 0.8 : 0.3;
         if (Math.abs(partnerYaw) < limit) {
           Sensors.nudge(partnerYaw * k);
           this.anchorErr = partnerYaw * (1 - k);
@@ -573,7 +568,7 @@ export class Game {
     const xe = HIT_PLANE * Math.tan(b.ty * D2R), ze = HIT_PLANE * Math.tan(b.tp * D2R);
     const x = b.sx + (xe - b.sx) * p;
     const y = Math.max(0.08, (D - HIT_PLANE) - (D - 2 * HIT_PLANE) * p);
-    const z = b.sz + (ze - b.sz) * p + (b.arc ?? ARC) * 4 * p * Math.max(0, 1 - p);
+    const z = b.sz + (ze - b.sz) * p + ARC * 4 * p * Math.max(0, 1 - p);
     return Game.toAngles(x, y, z);
   }
 
@@ -592,12 +587,12 @@ export class Game {
     if (b.wild) {   // חבטה מחוץ לתחום: הכדור ממשיך בכיוון החבטה
       const far = D * 2;
       const x = b.sx + far * Math.tan(b.yaw * D2R) * p;
-      const z = b.sz + far * Math.tan((b.pitch - LIFT) * D2R) * p + (b.arc ?? ARC) * 4 * p * (1 - p);
+      const z = b.sz + far * Math.tan((b.pitch - LIFT) * D2R) * p + ARC * 4 * p * (1 - p);
       return Game.toAngles(x, HIT_PLANE + (far - HIT_PLANE) * p, z);
     }
     const x = b.sx + (b.ex - b.sx) * p;
     const y = HIT_PLANE + (D - 2 * HIT_PLANE) * p;
-    const z = b.sz + (b.ez - b.sz) * p + (b.arc ?? ARC) * 4 * p * (1 - p);
+    const z = b.sz + (b.ez - b.sz) * p + ARC * 4 * p * (1 - p);
     return Game.toAngles(x, y, z);
   }
 
@@ -724,9 +719,16 @@ export class Game {
     }
 
     if (b && b.kind === 'out') {
-      // הכדור מצויר במקומו האמיתי בעולם (כמו כל אובייקט במציאות רבודה): מסלול ישר נשאר ישר
+      // תנועת ההנפה מסובבת את הטלפון בחדות. כדי שהכדור לא ייראה עף לצד הלא נכון,
+      // מציירים אותו ביחס לכיוון הטלפון ברגע החבטה, ועוברים בהדרגה לכיוון הנוכחי.
       const p = Math.min(1, (now - b.t0) / b.T);
-      const vproj = proj;
+      const k = Math.min(1, p / 0.6), blend = k * k * (3 - 2 * k);
+      const view = {
+        yaw: lerpAngle(b.aim0.yaw, aim.yaw, blend),
+        pitch: b.aim0.pitch + (aim.pitch - b.aim0.pitch) * blend,
+        roll: lerpAngle(b.aim0.roll || 0, aim.roll || 0, blend),
+      };
+      const vproj = projector(view, W, H, ppd);
       for (let i = 6; i >= 1; i--) {   // שובל
         const q = p - i * 0.035;
         if (q <= 0) continue;
