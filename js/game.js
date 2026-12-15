@@ -130,7 +130,7 @@ export class Game {
     Sensors.onSwing = (s) => this.onSwing(s);
     this._rs = () => this.resize();
     window.addEventListener('resize', this._rs);
-    this._pd = () => { if (!Sensors.hasMotion) Sensors.fakeSwing(); };
+    this._pd = () => { if (!Sensors.hasMotion && !Sensors.hasOrientation) Sensors.fakeSwing(); };   // נגיעה = חבטה רק במחשב
     window.addEventListener('pointerdown', this._pd);
     this.resize();
     this._loop = () => this.frame();

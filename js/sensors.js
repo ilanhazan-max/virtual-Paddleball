@@ -25,17 +25,21 @@ export const Sensors = {
   _lastSwing: 0,
   _started: false,
 
+  // באייפון שתי הבקשות חייבות לצאת באותה נגיעה: בקשה שנשלחת אחרי שהראשונה נענתה כבר לא נחשבת
+  // חלק מהנגיעה ונדחית בשקט – ואז אין נתוני תנועה, והחבטה לא נקלטת. לכן שולחים את שתיהן מיד, יחד.
   async requestPermission() {
-    const results = [];
-    try {
-      if (typeof DeviceOrientationEvent !== 'undefined' && DeviceOrientationEvent.requestPermission)
-        results.push(await DeviceOrientationEvent.requestPermission());
-    } catch (e) { console.warn(e); }
+    const asks = [];
     try {
       if (typeof DeviceMotionEvent !== 'undefined' && DeviceMotionEvent.requestPermission)
-        results.push(await DeviceMotionEvent.requestPermission());
+        asks.push(DeviceMotionEvent.requestPermission());
     } catch (e) { console.warn(e); }
-    return !results.includes('denied');
+    try {
+      if (typeof DeviceOrientationEvent !== 'undefined' && DeviceOrientationEvent.requestPermission)
+        asks.push(DeviceOrientationEvent.requestPermission());
+    } catch (e) { console.warn(e); }
+    const results = await Promise.allSettled(asks);
+    results.forEach((r) => { if (r.status === 'rejected') console.warn(r.reason); });
+    return !results.some((r) => r.status === 'fulfilled' && r.value === 'denied');
   },
 
   start() {
@@ -80,6 +84,16 @@ export const Sensors = {
     const z = -cb * cg;                  // מעלה
     let heading = this.yawSign * Math.atan2(x, y) * R2D;   // 0 = צפון, עם כיוון השעון (אחרי תיקון סימן)
     const elev = Math.asin(Math.max(-1, Math.min(1, z))) * R2D;
+    // גיבוי לזיהוי חבטה כשאין נתוני תנועה (למשל באייפון בלי הרשאת תנועה): הנפה חדה מסובבת
+    // את הטלפון מהר מאוד – מודדים את מהירות הסיבוב של כיוון המצלמה בין שני אירועים
+    if (this._prevF && !(this._motionAt && now - this._motionAt < 1500)) {
+      const dt = (now - this._prevT) / 1000;
+      if (dt > 0.004 && dt < 0.2) {
+        const dot = Math.max(-1, Math.min(1, x * this._prevF[0] + y * this._prevF[1] + z * this._prevF[2]));
+        this._feedSwing((Math.acos(dot) * R2D / dt) / 25, now);   // אותו קנה מידה כמו rotationRate
+      }
+    }
+    this._prevF = [x, y, z]; this._prevT = now;
     // אייפון: תיקון הסחיפה לפי המצפן (רק כשהטלפון כמעט זקוף והמצפן מדויק מספיק)
     if (!isAbsolute && e.webkitCompassHeading != null && Math.abs(elev) < 50 &&
         e.webkitCompassAccuracy != null && e.webkitCompassAccuracy >= 0 && e.webkitCompassAccuracy < 45) {
@@ -115,11 +129,15 @@ export const Sensors = {
       acc = Math.abs(Math.hypot(g.x, g.y, g.z) - 9.81);
     } else return;
     this.hasMotion = true;
+    this._motionAt = now;
     let rot = 0;
     const r = e.rotationRate;
     if (r && r.alpha != null) rot = Math.hypot(r.alpha, r.beta, r.gamma);
-    const score = Math.max(acc, rot / 25);
+    this._feedSwing(Math.max(acc, rot / 25), now);
+  },
 
+  // זיהוי חבטה: שיא קצר של תנועה חדה (מחיישן התנועה, או – כגיבוי – מקצב הסיבוב לפי חיישן הכיוון)
+  _feedSwing(score, now) {
     if (this._swing) {
       this._swing.peak = Math.max(this._swing.peak, score);
       if (now - this._swing.t0 > 120) {
