@@ -75,6 +75,22 @@ const NET_TOP = NET_H - EYE_H;     // ביחס לגובה העיניים
 const NET_HALF = 2.5;              // חצי רוחב הרשת
 const HAND_Z = -0.15;              // גובה נקודת החבטה ביחס לעיניים (בערך גובה החזה)
 const PITCH_MIN_DUO = -40;         // בשני שחקנים – חבטה נמוכה נעצרת ברשת
+
+// ---- מסלול משותף (שני שחקנים) ----
+// מסלול אחד מוגדר ב"מגרש" משותף: החובט ב‑0 ומביט לאורך ציר y, השותף במרחק D ממנו.
+// הכדור יוצא מהמטקה (sx, HIT_PLANE, sz) ומגיע לנקודת התפיסה – בהישג יד, catchDist לפני השותף.
+// אופקית: קו ישר. אנכית: קשת שגובהה יחסי למרחק בין השחקנים.
+// המסלול נשלח לשותף כמו שהוא, וכל טלפון מצייר אותו מנקודת המבט שלו – כך שניהם רואים אותה תנועה.
+const catchDist = (D) => clamp(D * 0.32, HIT_PLANE, 0.8);
+const MAX_SIDE = 0.75;   // הסטייה הצידה המרבית בנקודת התפיסה (מטר)
+function pathPoint(path, p) {
+  const yEnd = path.D - catchDist(path.D);
+  return {
+    x: path.sx + (path.ex - path.sx) * p,
+    y: HIT_PLANE + (yEnd - HIT_PLANE) * p,
+    z: path.sz + (path.ez - path.sz) * p + path.arc * 4 * p * Math.max(0, 1 - p),
+  };
+}
 const WALL_REACH = 1.2;   // הכדור שחוזר מהקיר נמדד כאילו נתפס במרחק זה (כולל צעד לצד)
 const REACH_DIST = 1.0;   // לכדור שמגיע מהשותף: זווית רחבה מהטיית הטלפון – כדי להגיע אליו מניפים את היד
 const WALL_SLOW = 1.15;   // הכדור מאבד מעט מהירות בפגיעה בקיר
@@ -246,13 +262,14 @@ export class Game {
       return;
     }
     const speed = clamp(5 + (power - this.settings.sens) * 0.45, 5, 18) * this.level.speedMul;
+    let path = null;
     if (!this.solo) {
-      // הרשת באמצע: הכדור יוצא בזווית החבטה ונופל מעט בכבידה עד הרשת
-      const toNet = this.span / 2 - HIT_PLANE;
-      const zNet = strike.z + toNet * Math.tan(dir.pitch * D2R) - 4.9 * (toNet / speed) ** 2;
-      if (zNet < NET_TOP + 0.03) {
-        this.ball = { ...base, T: 900, yaw: dir.yaw, pitch: dir.pitch, net: true,
-          nx: strike.x + toNet * Math.tan(dir.yaw * D2R), nz: Math.max(zNet, -EYE_H + 0.05) };
+      path = this.duoPath(strike, dir);
+      // הרשת באמצע: בודקים את גובה הכדור על המסלול עצמו (מה שרואים = מה שקורה)
+      const yEnd = path.D - catchDist(path.D);
+      const atNet = pathPoint(path, clamp((path.D / 2 - HIT_PLANE) / (yEnd - HIT_PLANE), 0, 1));
+      if (atNet.z < NET_TOP + 0.03) {
+        this.ball = { ...base, T: 900, yaw: dir.yaw, pitch: dir.pitch, net: true, nx: atNet.x, nz: Math.max(atNet.z, -EYE_H + 0.05) };
         this.fault(this.me, 'net');
         return;
       }
@@ -275,13 +292,25 @@ export class Game {
     }
 
     const T = clamp(0.5 + (this.dist / speed) * 1.6, 0.9, 2.8);
-    const { tp } = arrival(dir.yaw, dir.pitch, this.span);
-    this.ball = {
-      ...base, T: T * 1000, yaw: dir.yaw, pitch: dir.pitch, speed,
-      ex: strike.x + lateralAt(this.span, dir.yaw),   // מנקודת הפגיעה, בקו ישר בכיוון החבטה, עד השותף
-      ez: HIT_PLANE * Math.tan(tp * D2R),
+    this.ball = { ...base, T: T * 1000, yaw: dir.yaw, pitch: dir.pitch, speed, path, ex: path.ex, ez: path.ez };
+    this.send({ t: 'ball', path, T, speed, rally: this.S.rally, yaw: dir.yaw, pitch: dir.pitch, sx: strike.x, sz: strike.z });
+  }
+
+  // המסלול המשותף לחבטה: מהמטקה, בקו ישר בכיוון החבטה, עד נקודת התפיסה של השותף
+  duoPath(strike, dir) {
+    const D = this.span, cd = catchDist(D);
+    const travel = Math.max(0.3, D - cd - HIT_PLANE);
+    const tp = clamp((dir.pitch - LIFT) * 0.8, -30, 20);              // גובה ההגעה: עד מעט מעל הראש; חבטה מוחצת – נמוכה
+    return {
+      D,
+      sx: strike.x,
+      sz: clamp(strike.z, -0.45, 0.3),
+      // עד כ‑75 ס"מ הצידה בנקודת התפיסה – הושטת יד וצעד (המסלול נשאר ישר; רק הזווית מוגבלת)
+      ex: clamp(strike.x + travel * Math.tan(clamp(dir.yaw * 0.9, -60, 60) * D2R), -MAX_SIDE, MAX_SIDE),
+      ez: cd * Math.tan(tp * D2R),
+      // קשת יחסית למרחק (כ‑20% ממנו); חבטה כלפי מעלה – גבוהה יותר (לוב), כלפי מטה – שטוחה יותר
+      arc: 0.2 * D * clamp(1 + (dir.pitch - LIFT) / 30, 0, 1.6),
     };
-    this.send({ t: 'ball', yaw: dir.yaw, pitch: dir.pitch, sx: strike.x, sz: strike.z, T, speed, rally: this.S.rally });
   }
 
   // פגיעה בקיר: זווית הפגיעה = זווית ההחזרה. הכדור ממשיך באותה נטייה הצידה,
@@ -302,6 +331,7 @@ export class Game {
 
   receiveBall(m) {
     this.S.rally = m.rally;
+    if (m.path) { this.startIncoming({ path: m.path, T: m.T }); return; }
     this.startIncoming({
       ...arrival(m.yaw, m.pitch, this.span, m.sx || 0),
       sx: -(m.sx || 0),                                    // נקודת הפגיעה אצלו, בתמונת מראה
@@ -310,10 +340,10 @@ export class Game {
     });
   }
 
-  startIncoming({ ty, tp, sx, sz, T }) {
+  startIncoming({ ty, tp, sx, sz, T, path = null }) {
     // כדור הגיע – ביטול ההמתנה לפסילה הקודמת, אם עדיין לא הסתיימה
     clearTimeout(this._serveTimer); clearTimeout(this._newBallTimer);
-    this.ball = { kind: 'in', t0: performance.now(), T: T * 1000, ty, tp, sx, sz, p: 0, locked: false };
+    this.ball = { kind: 'in', t0: performance.now(), T: T * 1000, ty, tp, sx, sz, path, p: 0, locked: false };
     this.phase = 'incoming';
     this.updateHUD();
     this.say('', '');
@@ -447,7 +477,9 @@ export class Game {
         // ברגעים "רגועים" (הגשה, המתנה להגשה, אחרי פסילה) – השותף מול המצלמה, ונועלים עליו כמעט לגמרי.
         // באמצע ראלי – תיקון עדין, כדי שהתמונה לא תקפוץ.
         const calm = force || ['serve', 'waitServe', 'fault', 'idle'].includes(this.phase);
-        const limit = force ? 60 : calm ? 45 : 30, k = force ? 1 : calm ? 0.8 : 0.3;
+        // בזמן שכדור באוויר לא מזיזים את העולם הווירטואלי – אחרת הכדור נראה מתעקל
+        const inFlight = !force && (this.phase === 'outgoing' || this.phase === 'incoming');
+        const limit = force ? 60 : calm ? 45 : 30, k = force ? 1 : calm ? 0.8 : inFlight ? 0 : 0.3;
         if (Math.abs(partnerYaw) < limit) {
           Sensors.nudge(partnerYaw * k);
           this.anchorErr = partnerYaw * (1 - k);
@@ -564,6 +596,10 @@ export class Game {
 
   // הכדור המתקרב, אצל המקבל
   inPos(b, p) {
+    if (b.path) {   // אותו מסלול כמו אצל החובט, מנקודת המבט של המקבל (מולו: x הפוך, y = D - y)
+      const q = pathPoint(b.path, p);
+      return Game.toAngles(-q.x, Math.max(0.08, b.path.D - q.y), q.z);
+    }
     const D = this.span;
     const xe = HIT_PLANE * Math.tan(b.ty * D2R), ze = HIT_PLANE * Math.tan(b.tp * D2R);
     const x = b.sx + (xe - b.sx) * p;
@@ -574,6 +610,7 @@ export class Game {
 
   // הכדור המתרחק, אצל החובט
   outPos(b, p) {
+    if (b.path && !b.net && !b.wild) { const q = pathPoint(b.path, p); return Game.toAngles(q.x, q.y, q.z); }
     const D = this.span;
     if (b.net) {    // נתקע ברשת: עף עד הרשת ונופל לרצפה
       const yN = D / 2 - 0.05;
@@ -623,7 +660,7 @@ export class Game {
       if (b.kind === 'in' && this.phase === 'incoming' && p > this.level.window[1] + 0.05) this.fault(this.me, 'late');
       else if (b.kind === 'out' && p >= 1) {
         // הכדור "מחכה" אצל השותף עד שיחזיר אותו – רואים בדיוק לאן הגיע
-        if (!b.wild && !b.net && !this.solo) this.waiting = { x: b.ex, z: b.ez };
+        if (!b.wild && !b.net && !this.solo) this.waiting = { x: b.ex, z: b.ez, y: b.path ? b.path.D - catchDist(b.path.D) : null };
         this.ball = null;
         if (this.phase === 'outgoing') this.phase = 'waitReturn';
       }
@@ -671,7 +708,7 @@ export class Game {
     if (!this.solo && (this.phase === 'waitServe' || (this.phase === 'waitReturn' && this.waiting))) {
       const D = this.span;
       const at = this.phase === 'waitServe' ? { x: 0, z: HAND_Z } : this.waiting;
-      const a = Game.toAngles(at.x, D - HIT_PLANE, at.z + Math.sin(now / 300) * 0.02);
+      const a = Game.toAngles(at.x, at.y || D - HIT_PLANE, at.z + Math.sin(now / 300) * 0.02);
       const s = proj(a.yaw, a.pitch), r = radius(a.d);
       if (s.x > -r && s.x < W + r && s.y > -r && s.y < H + r) {
         const pulse = (now % 1200) / 1200;
@@ -719,10 +756,10 @@ export class Game {
     }
 
     if (b && b.kind === 'out') {
-      // תנועת ההנפה מסובבת את הטלפון בחדות. כדי שהכדור לא ייראה עף לצד הלא נכון,
-      // מציירים אותו ביחס לכיוון הטלפון ברגע החבטה, ועוברים בהדרגה לכיוון הנוכחי.
+      // הכדור מצויר במקומו האמיתי בעולם. רק בזמן ההנפה עצמה (הטלפון מסתובב בחדות) מציירים אותו
+      // ביחס לכיוון שלפני ההנפה, עם מעבר קצר – כדי שקפיצת הטלפון לא תעקם את תחילת המסלול.
       const p = Math.min(1, (now - b.t0) / b.T);
-      const k = Math.min(1, p / 0.6), blend = k * k * (3 - 2 * k);
+      const k = Math.min(1, p / 0.15), blend = k * k * (3 - 2 * k);   // מעבר קצר שמכסה רק את ההנפה עצמה
       const view = {
         yaw: lerpAngle(b.aim0.yaw, aim.yaw, blend),
         pitch: b.aim0.pitch + (aim.pitch - b.aim0.pitch) * blend,
