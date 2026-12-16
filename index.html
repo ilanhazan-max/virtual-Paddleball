@@ -156,7 +156,14 @@
     <div id="msg" class="msg"></div>
     <div id="msg-sub" class="msg-sub"></div>
     <button id="btn-quit" class="link quit">✕</button>
-    <button id="btn-recenter" class="link recenter" title="Point at your partner and tap to reset direction" data-i18n-title="recenter.title">🎯</button>
+    <button id="btn-recenter" class="link recenter" title="Point at your partner and tap to reset direction" data-i18n-title="recenter.title" aria-label="Recenter">
+      <!-- צלב כוונת: כיוון מחדש אל השותף (או אל הקיר) -->
+      <svg viewBox="0 0 32 32" aria-hidden="true">
+        <circle cx="16" cy="16" r="9" fill="none" stroke="currentColor" stroke-width="2.4"/>
+        <circle cx="16" cy="16" r="2" fill="currentColor"/>
+        <path d="M16 2v8M16 22v8M2 16h8M22 16h8" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
+      </svg>
+    </button>
   </section>
 
   <!-- סיום -->
