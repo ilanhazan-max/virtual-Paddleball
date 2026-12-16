@@ -110,12 +110,18 @@ export const Sensors = {
       const lx = ry * z, ly = -rx * z, lz = rx * y - ry * x;  // למעלה של המצלמה, ללא הטיה (ימין × קדימה)
       const roll = Math.atan2(ux * rx + uy * ry, ux * lx + uy * ly + uz * lz) * R2D;
       this.roll = wrap180(this.roll + wrap180(roll - this.roll) * 0.6);
+      // "אחיזה רגילה": ממוצע איטי של ההטיה (כ‑2.5 שניות). הטיה רגעית ביחס אליה – כמו הגה – מזיזה
+      // את ראש המטקה; מי שמחזיק מאוזן או באלכסון באופן קבוע – המטקה אצלו נשארת במרכז.
+      const dtR = this._rollT ? Math.min(0.2, (now - this._rollT) / 1000) : 0;
+      this._rollT = now;
+      if (this.rollBase == null) this.rollBase = this.roll;
+      else this.rollBase = wrap180(this.rollBase + wrap180(this.roll - this.rollBase) * (dtR / 2.5));
     }
     // החלקה עדינה (עם טיפול בגלישה של 360°)
     this.heading = wrap180(this.heading + wrap180(heading - this.heading) * 0.6);
     this.elev = this.elev + (elev - this.elev) * 0.6;
     const aim = this.aim();
-    this.history.push({ t: now, yaw: aim.yaw, pitch: aim.pitch, roll: aim.roll });
+    this.history.push({ t: now, yaw: aim.yaw, pitch: aim.pitch, roll: aim.roll, rollRel: aim.rollRel });
     while (this.history.length && now - this.history[0].t > 1000) this.history.shift();
   },
 
@@ -186,9 +192,11 @@ export const Sensors = {
   // כיוון נוכחי ביחס לשחקן השני: yaw חיובי = ימינה, pitch חיובי = למעלה, roll חיובי = הטיה ימינה
   aim() {
     if (!this.hasOrientation) {
-      return { yaw: this.mouse.yaw - this.refMouse.yaw, pitch: this.mouse.pitch - this.refMouse.pitch, roll: this.mouse.roll };
+      return { yaw: this.mouse.yaw - this.refMouse.yaw, pitch: this.mouse.pitch - this.refMouse.pitch, roll: this.mouse.roll, rollRel: this.mouse.roll };
     }
-    return { yaw: wrap180(this.heading - this.refHeading), pitch: this.elev - this.refElev, roll: this.roll };
+    // roll – ההטיה האמיתית (לציור במציאות רבודה); rollRel – ההטיה ביחס לאחיזה הרגילה (להזזת ראש המטקה)
+    return { yaw: wrap180(this.heading - this.refHeading), pitch: this.elev - this.refElev, roll: this.roll,
+      rollRel: wrap180(this.roll - (this.rollBase ?? this.roll)) };
   },
 
   // לכדרור: גובה המצלמה המוחלט (‎-90 = ישר לרצפה) והטיית הטלפון השטוח.
@@ -204,7 +212,7 @@ export const Sensors = {
 
   aimAt(t) {
     for (let i = this.history.length - 1; i >= 0; i--) {
-      if (this.history[i].t <= t) { const { yaw, pitch, roll } = this.history[i]; return { yaw, pitch, roll }; }
+      if (this.history[i].t <= t) { const { yaw, pitch, roll, rollRel } = this.history[i]; return { yaw, pitch, roll, rollRel }; }
     }
     return this.aim();
   },

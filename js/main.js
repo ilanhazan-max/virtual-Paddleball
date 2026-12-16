@@ -455,6 +455,30 @@ function runDirectionCheck() {
   tick();
 }
 
+// ---------- נעילת המסך לאורך ----------
+// אתר בדפדפן יכול לנעול את הסיבוב רק במסך מלא. אם יצאו ממסך מלא (למשל בהחלקה מלמעלה),
+// כל נגיעה במסך הכיול או במשחק מחזירה את המסך המלא ואת הנעילה לאורך.
+document.addEventListener('pointerdown', () => {
+  const inPlay = $('scr-game').classList.contains('active') || $('scr-calib').classList.contains('active');
+  if (inPlay && document.fullscreenEnabled && !document.fullscreenElement) View.lock();
+}, true);
+
+// התקנה כאפליקציה: אפליקציה מותקנת נפתחת במסך מלא ונעולה תמיד לאורך (לפי manifest.json)
+let installPrompt = null;
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  installPrompt = e;
+  $('btn-install').hidden = false;
+});
+$('btn-install').onclick = async () => {
+  if (!installPrompt) return;
+  installPrompt.prompt();
+  try { await installPrompt.userChoice; } catch { /* */ }
+  installPrompt = null;
+  $('btn-install').hidden = true;
+};
+window.addEventListener('appinstalled', () => { $('btn-install').hidden = true; });
+
 // ---------- הדגמה: איך להחזיק את הטלפון ----------
 function showHowto() { $('howto').hidden = false; }
 $('btn-howto').onclick = showHowto;

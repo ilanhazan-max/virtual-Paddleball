@@ -8,6 +8,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <title>Virtual Paddleball</title>
   <link rel="manifest" href="manifest.json" />
+  <link rel="apple-touch-icon" href="icon-192.png" />
   <link rel="stylesheet" href="css/style.css?v=dev" />
   <script src="vendor/peerjs.min.js"></script>
   <script src="vendor/qrcode.js"></script>
@@ -67,6 +68,7 @@
       </label>
     </details>
     <button id="btn-howto" class="link" data-i18n="howto.btn">📱 How to hold the phone</button>
+    <button id="btn-install" class="primary" hidden data-i18n="install.btn">📲 Install as an app (always portrait)</button>
     <p class="hint" data-i18n="home.hint">Camera and motion sensor access is required.</p>
     <p class="version" id="app-version"></p>
   </section>
@@ -216,7 +218,7 @@
             <path d="M46 86q14 4 28 0M46 93q14 4 28 0" fill="none" stroke="#c98f4a" stroke-width="1.4" stroke-linecap="round"/>
           </g>
         </svg>
-        <figcaption data-i18n="howto.tilt">Ball far to the side? Swing your arm and turn the phone toward it</figcaption>
+        <figcaption data-i18n="howto.tilt">Ball to the side? Tilt the phone like a steering wheel to reach it; turn its back to aim</figcaption>
       </figure>
       <figure class="hcard">
         <svg viewBox="0 0 120 120" aria-hidden="true">
